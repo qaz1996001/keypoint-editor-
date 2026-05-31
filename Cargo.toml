@@ -15,6 +15,7 @@ serde_yml = "0.0.12"
 clap = { version = "4", features = ["derive"] }
 rfd = "0.15"
 rand = "0.8"
+rayon = "1"
 chrono = "0.4"
 
 [profile.release]
@@ -25,3 +26,13 @@ codegen-units = 1
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+# Lint groups
+all = { level = "warn", priority = -1 }
+# Allow patterns common in this GUI/egui codebase
+too_many_arguments = "allow"
+type_complexity = "allow"

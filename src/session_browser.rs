@@ -2,6 +2,9 @@
 /// TODO: Full implementation with filtering and multi-window support.
 
 use std::path::PathBuf;
+use std::sync::mpsc::TryRecvError;
+
+use crate::export::{CopyMode, ExportResult};
 
 pub fn run_session_browser(sessions: Vec<PathBuf>, root: PathBuf) -> eframe::Result<()> {
     let root_name = root
@@ -43,6 +46,13 @@ struct SessionBrowserApp {
     sort_column: Option<usize>,
     sort_ascending: bool,
     export_message: Option<String>,
+    // Async export state
+    exporting: bool,
+    use_hardlink: bool,
+    export_rx: Option<std::sync::mpsc::Receiver<Result<ExportResult, String>>>,
+    progress_rx: Option<std::sync::mpsc::Receiver<(usize, usize)>>,
+    export_progress: (usize, usize),
+    export_output_dir: Option<PathBuf>,
 }
 
 impl SessionBrowserApp {
@@ -76,6 +86,12 @@ impl SessionBrowserApp {
             sort_column: None,
             sort_ascending: true,
             export_message: None,
+            exporting: false,
+            use_hardlink: false,
+            export_rx: None,
+            progress_rx: None,
+            export_progress: (0, 0),
+            export_output_dir: None,
         }
     }
 
@@ -117,6 +133,71 @@ impl eframe::App for SessionBrowserApp {
     fn update(&mut self, ctx: &eframe::egui::Context, _frame: &mut eframe::Frame) {
         use eframe::egui;
 
+        // Poll async export channels each frame
+        if self.exporting {
+            ctx.request_repaint();
+
+            // Drain progress updates, keeping only the latest
+            if self.progress_rx.is_some() {
+                let mut disconnected = false;
+                if let Some(rx) = &self.progress_rx {
+                    loop {
+                        match rx.try_recv() {
+                            Ok(p) => self.export_progress = p,
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if disconnected {
+                    self.progress_rx = None;
+                }
+            }
+
+            // Check for result (single completion signal)
+            let outcome = if let Some(rx) = &self.export_rx {
+                match rx.try_recv() {
+                    Ok(Ok(result)) => Some(Ok(result)),
+                    Ok(Err(e)) => Some(Err(e)),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => {
+                        Some(Err("Export failed: worker terminated unexpectedly".to_string()))
+                    }
+                }
+            } else {
+                None
+            };
+
+            if let Some(result) = outcome {
+                match result {
+                    Ok(r) => {
+                        let out_display = self
+                            .export_output_dir
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        self.export_message = Some(format!(
+                            "Export done: {} train, {} val, {} skipped\nSubjects: {}\nOutput: {}",
+                            r.train_count,
+                            r.val_count,
+                            r.skipped,
+                            r.subjects.join(", "),
+                            out_display,
+                        ));
+                    }
+                    Err(e) => {
+                        self.export_message = Some(e);
+                    }
+                }
+                self.exporting = false;
+                self.export_rx = None;
+                self.progress_rx = None;
+            }
+        }
+
         // Auto-refresh every 5 seconds
         if self.last_refresh.elapsed().as_secs() >= 5 {
             self.refresh();
@@ -130,7 +211,11 @@ impl eframe::App for SessionBrowserApp {
                 egui::ComboBox::from_id_salt("source_filter")
                     .selected_text(&self.filter_source)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.filter_source, "All Sources".to_string(), "All Sources");
+                        ui.selectable_value(
+                            &mut self.filter_source,
+                            "All Sources".to_string(),
+                            "All Sources",
+                        );
                         for v in self.unique_values("source") {
                             ui.selectable_value(&mut self.filter_source, v.clone(), &v);
                         }
@@ -139,7 +224,11 @@ impl eframe::App for SessionBrowserApp {
                 egui::ComboBox::from_id_salt("subject_filter")
                     .selected_text(&self.filter_subject)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.filter_subject, "All Subjects".to_string(), "All Subjects");
+                        ui.selectable_value(
+                            &mut self.filter_subject,
+                            "All Subjects".to_string(),
+                            "All Subjects",
+                        );
                         for v in self.unique_values("subject") {
                             ui.selectable_value(&mut self.filter_subject, v.clone(), &v);
                         }
@@ -148,7 +237,11 @@ impl eframe::App for SessionBrowserApp {
                 egui::ComboBox::from_id_salt("camera_filter")
                     .selected_text(&self.filter_camera)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.filter_camera, "All Cameras".to_string(), "All Cameras");
+                        ui.selectable_value(
+                            &mut self.filter_camera,
+                            "All Cameras".to_string(),
+                            "All Cameras",
+                        );
                         for v in self.unique_values("camera") {
                             ui.selectable_value(&mut self.filter_camera, v.clone(), &v);
                         }
@@ -157,15 +250,21 @@ impl eframe::App for SessionBrowserApp {
                 egui::ComboBox::from_id_salt("status_filter")
                     .selected_text(&self.filter_status)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.filter_status, "All Status".to_string(), "All Status");
+                        ui.selectable_value(
+                            &mut self.filter_status,
+                            "All Status".to_string(),
+                            "All Status",
+                        );
                         for v in ["--", "partial", "done"] {
                             ui.selectable_value(&mut self.filter_status, v.to_string(), v);
                         }
                     });
 
-                let visible = self.session_infos.iter().filter(|si| {
-                    self.matches_filter(si)
-                }).count();
+                let visible = self
+                    .session_infos
+                    .iter()
+                    .filter(|si| self.matches_filter(si))
+                    .count();
                 ui.label(format!("{visible} sessions"));
             });
         });
@@ -175,33 +274,61 @@ impl eframe::App for SessionBrowserApp {
             ui.horizontal(|ui| {
                 let has_selection = self.selected_idx.is_some();
                 let open_btn = egui::Button::new(
-                    egui::RichText::new("Open Editor").color(egui::Color32::WHITE).strong()
-                ).fill(egui::Color32::from_rgb(45, 125, 70)); // #2d7d46
+                    egui::RichText::new("Open Editor")
+                        .color(egui::Color32::WHITE)
+                        .strong(),
+                )
+                .fill(egui::Color32::from_rgb(45, 125, 70)); // #2d7d46
                 if ui.add_enabled(has_selection, open_btn).clicked() {
                     self.open_selected();
                 }
+
+                let export_label = if self.exporting {
+                    "Exporting\u{2026}"
+                } else {
+                    "Export Done"
+                };
                 let export_btn = egui::Button::new(
-                    egui::RichText::new("Export Done").color(egui::Color32::WHITE).strong()
-                ).fill(egui::Color32::from_rgb(26, 111, 181)); // #1a6fb5
-                if ui.add(export_btn).clicked() {
+                    egui::RichText::new(export_label)
+                        .color(egui::Color32::WHITE)
+                        .strong(),
+                )
+                .fill(egui::Color32::from_rgb(26, 111, 181)); // #1a6fb5
+                if ui.add_enabled(!self.exporting, export_btn).clicked() {
                     self.run_export();
                 }
+
+                ui.add_enabled_ui(!self.exporting, |ui| {
+                    ui.checkbox(&mut self.use_hardlink, "Hard-link (faster, same disk)");
+                });
+
                 if ui.button("Refresh").clicked() {
                     self.refresh();
                 }
             });
-            if let Some(idx) = self.selected_idx {
-                if let Some(si) = self.session_infos.get(idx) {
-                    ui.label(format!(
-                        "Selected: {}/{}/{} ({} frames)",
-                        si.subject, si.camera, si.position, si.total
-                    ));
-                }
+
+            // Progress bar while exporting
+            if self.exporting {
+                let (d, t) = self.export_progress;
+                let frac = if t > 0 { d as f32 / t as f32 } else { 0.0 };
+                ui.add(egui::ProgressBar::new(frac).text(format!("{d}/{t}")));
+            }
+
+            if let Some(idx) = self.selected_idx
+                && let Some(si) = self.session_infos.get(idx)
+            {
+                ui.label(format!(
+                    "Selected: {}/{}/{} ({} frames)",
+                    si.subject, si.camera, si.position, si.total
+                ));
             }
         });
 
         // Collect filtered indices upfront to avoid borrow conflicts in table closure
-        let mut filtered_indices: Vec<usize> = self.session_infos.iter().enumerate()
+        let mut filtered_indices: Vec<usize> = self
+            .session_infos
+            .iter()
+            .enumerate()
             .filter(|(_, si)| self.matches_filter(si))
             .map(|(i, _)| i)
             .collect();
@@ -252,7 +379,10 @@ impl eframe::App for SessionBrowserApp {
             let sort_column = self.sort_column;
             let sort_ascending = self.sort_ascending;
 
-            let header_names = ["Source", "Subject", "Camera", "Position", "Frames", "Checked", "Progress", "Status"];
+            let header_names = [
+                "Source", "Subject", "Camera", "Position", "Frames", "Checked", "Progress",
+                "Status",
+            ];
 
             table
                 .header(20.0, |mut header| {
@@ -277,13 +407,27 @@ impl eframe::App for SessionBrowserApp {
                         body.row(18.0, |mut row| {
                             row.set_selected(is_selected);
 
-                            row.col(|ui| { ui.label(&si.source); });
-                            row.col(|ui| { ui.label(&si.subject); });
-                            row.col(|ui| { ui.label(&si.camera); });
-                            row.col(|ui| { ui.label(&si.position); });
-                            row.col(|ui| { ui.label(si.total.to_string()); });
-                            row.col(|ui| { ui.label(format!("{}/{}", si.checked, si.total)); });
-                            row.col(|ui| { ui.label(format!("{}%", si.progress_pct())); });
+                            row.col(|ui| {
+                                ui.label(&si.source);
+                            });
+                            row.col(|ui| {
+                                ui.label(&si.subject);
+                            });
+                            row.col(|ui| {
+                                ui.label(&si.camera);
+                            });
+                            row.col(|ui| {
+                                ui.label(&si.position);
+                            });
+                            row.col(|ui| {
+                                ui.label(si.total.to_string());
+                            });
+                            row.col(|ui| {
+                                ui.label(format!("{}/{}", si.checked, si.total));
+                            });
+                            row.col(|ui| {
+                                ui.label(format!("{}%", si.progress_pct()));
+                            });
                             row.col(|ui| {
                                 let color = match si.status.as_str() {
                                     "done" => egui::Color32::from_rgb(0, 180, 0),
@@ -345,28 +489,38 @@ impl SessionBrowserApp {
     /// Open the selected session in a new editor process.
     fn open_selected(&self) {
         let Some(idx) = self.selected_idx else { return };
-        if let Some(path) = self.sessions.get(idx) {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe)
-                    .arg(path)
-                    .spawn();
-            }
+        if let Some(path) = self.sessions.get(idx)
+            && let Ok(exe) = std::env::current_exe()
+        {
+            let _ = std::process::Command::new(exe).arg(path).spawn();
         }
     }
 
-    /// Export all confirmed/corrected frames as a YOLO Pose dataset.
+    /// Export all confirmed/corrected frames as a YOLO Pose dataset (async).
+    ///
+    /// The native folder dialog runs on the UI thread; the heavy work is
+    /// off-loaded to a background thread so the UI stays responsive.
     fn run_export(&mut self) {
-        // Pick output directory
-        let source_name = self.root
+        // Re-entrancy guard: do nothing if an export is already in flight
+        if self.exporting {
+            return;
+        }
+
+        let source_name = self
+            .root
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
 
-        let default_dir = self.root.parent().unwrap_or(&self.root)
+        let default_dir = self
+            .root
+            .parent()
+            .unwrap_or(&self.root)
             .join("dataset")
             .join(format!("aiaa_corrected_{source_name}"));
 
+        // Native modal MUST stay on the UI thread
         let picked = rfd::FileDialog::new()
             .set_title("Select export directory")
             .set_directory(&default_dir)
@@ -374,25 +528,32 @@ impl SessionBrowserApp {
 
         let Some(output_dir) = picked else { return };
 
-        match crate::export::export_yolo_pose(
-            &self.session_infos,
-            &output_dir,
-            &self.root,
-        ) {
-            Ok(result) => {
-                self.export_message = Some(format!(
-                    "Export done: {} train, {} val, {} skipped\nSubjects: {}\nOutput: {}",
-                    result.train_count,
-                    result.val_count,
-                    result.skipped,
-                    result.subjects.join(", "),
-                    output_dir.display()
-                ));
-            }
-            Err(e) => {
-                self.export_message = Some(format!("Export failed: {e}"));
-            }
-        }
+        // --- commit to starting the export ---
+        self.exporting = true;
+        self.export_progress = (0, 0);
+        self.export_output_dir = Some(output_dir.clone()); // keep for popup (clone before move)
+
+        let (result_tx, result_rx) =
+            std::sync::mpsc::channel::<Result<ExportResult, String>>();
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel::<(usize, usize)>();
+
+        self.export_rx = Some(result_rx);
+        self.progress_rx = Some(progress_rx);
+
+        // Clone owned data for the worker thread
+        let infos = self.session_infos.clone();
+        let root = self.root.clone();
+        let out = output_dir;
+        let copy_mode = if self.use_hardlink {
+            CopyMode::HardLink
+        } else {
+            CopyMode::Copy
+        };
+
+        std::thread::spawn(move || {
+            let r = crate::export::export_yolo_pose(&infos, &out, &root, copy_mode, Some(&progress_tx));
+            let _ = result_tx.send(r);
+        });
     }
 
     fn matches_filter(&self, si: &crate::data::SessionInfo) -> bool {

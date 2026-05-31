@@ -31,6 +31,7 @@ fn find_sessions_recursive(dir: &Path, sessions: &mut Vec<PathBuf>) {
 }
 
 /// Parse session info from a session directory path relative to root.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SessionInfo {
     pub path: PathBuf,
     pub source: String,

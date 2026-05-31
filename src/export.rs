@@ -5,14 +5,26 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rand::seq::SliceRandom;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rayon::prelude::*;
 
 use crate::csv_io;
 use crate::session::SessionInfo;
+
+/// Controls how image files are placed into the export directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyMode {
+    /// Standard byte-for-byte copy.
+    Copy,
+    /// Hard-link (same inode); falls back to copy on cross-device or other errors.
+    HardLink,
+}
 
 /// Bounding box padding in pixels around visible keypoints.
 const BBOX_PADDING: f64 = 80.0;
@@ -24,6 +36,8 @@ pub struct ExportResult {
     pub val_count: usize,
     pub skipped: usize,
     pub subjects: Vec<String>,
+    /// Path to the generated data.yaml; retained for library/future callers.
+    #[allow(dead_code)]
     pub data_yaml_path: PathBuf,
 }
 
@@ -41,12 +55,15 @@ struct ExportSample {
 ///
 /// - Collects frames with status confirmed/corrected and at least 2 visible keypoints
 /// - 80/20 train/val split with seed 42
-/// - Copies images and generates YOLO Pose labels
+/// - Copies (or hard-links) images and generates YOLO Pose labels
 /// - Writes data.yaml and manifest.json
+/// - Sends `(done, total)` progress pairs on `progress` when provided; send errors are ignored.
 pub fn export_yolo_pose(
     session_infos: &[SessionInfo],
     output_dir: &Path,
     root: &Path,
+    copy_mode: CopyMode,
+    progress: Option<&std::sync::mpsc::Sender<(usize, usize)>>,
 ) -> Result<ExportResult, String> {
     // Collect all qualifying samples
     let mut all_samples: Vec<ExportSample> = Vec::new();
@@ -132,18 +149,39 @@ pub fn export_yolo_pose(
             .map_err(|e| format!("Failed to create labels/{split} directory: {e}"))?;
     }
 
-    let mut skipped = 0;
+    let total = train_samples.len() + val_samples.len();
+    // Emit (0, total) immediately so the progress bar appears before copying starts.
+    if let Some(tx) = progress {
+        let _ = tx.send((0, total));
+    }
+
+    let done = AtomicUsize::new(0);
+    let skipped = AtomicUsize::new(0);
 
     for (split_name, samples) in [("train", train_samples), ("val", val_samples)] {
-        for sample in samples {
-            match process_sample(sample, output_dir, split_name) {
+        samples.par_iter().for_each(|sample| {
+            match process_sample(sample, output_dir, split_name, copy_mode) {
                 Ok(()) => {}
                 Err(_) => {
-                    skipped += 1;
+                    skipped.fetch_add(1, Ordering::Relaxed);
                 }
             }
-        }
+            let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(tx) = progress
+                && (d.is_multiple_of(8) || d == total)
+            {
+                let _ = tx.send((d, total));
+            }
+        });
     }
+    // Guarantee the final (total, total) is always sent.
+    if let Some(tx) = progress {
+        let _ = tx.send((total, total));
+    }
+
+    let skipped = skipped.load(Ordering::Relaxed);
+    let done_count = done.load(Ordering::Relaxed);
+    let _ = done_count; // used only for progress; final counts come from split lengths
 
     // Collect unique subjects
     let mut subjects: Vec<String> = all_samples
@@ -210,11 +248,12 @@ pub fn export_yolo_pose(
     })
 }
 
-/// Process a single sample: read image dimensions, generate label, copy image.
+/// Process a single sample: read image dimensions, generate label, copy/link image.
 fn process_sample(
     sample: &ExportSample,
     output_dir: &Path,
     split_name: &str,
+    copy_mode: CopyMode,
 ) -> Result<(), String> {
     // Read image to get dimensions
     let (img_w, img_h) = read_image_dimensions(&sample.img_path)?;
@@ -270,13 +309,12 @@ fn process_sample(
 
     let label_line = parts.join(" ");
 
-    // Copy image
+    // Copy or hard-link image into the dataset directory.
     let dst_img = output_dir
         .join("images")
         .join(split_name)
         .join(format!("{}.jpg", sample.uid));
-    fs::copy(&sample.img_path, &dst_img)
-        .map_err(|e| format!("Failed to copy image: {e}"))?;
+    place_image(&sample.img_path, &dst_img, copy_mode)?;
 
     // Write label
     let dst_label = output_dir
@@ -286,6 +324,37 @@ fn process_sample(
     fs::write(&dst_label, format!("{label_line}\n"))
         .map_err(|e| format!("Failed to write label: {e}"))?;
 
+    Ok(())
+}
+
+/// Place `src` at `dst` using the requested `CopyMode`.
+///
+/// `HardLink` attempts a hard link first (dst shares the inode with src, which is
+/// safe here because inference outputs are treated as immutable). Falls back to a
+/// byte copy on `AlreadyExists` (removes dst and retries) or on any cross-device /
+/// unsupported OS error (e.g. errno 17 on Windows cross-volume).
+fn place_image(src: &Path, dst: &Path, copy_mode: CopyMode) -> Result<(), String> {
+    match copy_mode {
+        CopyMode::Copy => {
+            fs::copy(src, dst).map_err(|e| format!("Failed to copy image: {e}"))?;
+        }
+        CopyMode::HardLink => {
+            match fs::hard_link(src, dst) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    let _ = fs::remove_file(dst);
+                    if fs::hard_link(src, dst).is_err() {
+                        // dst still present or link unsupported — fall back to a real copy
+                        fs::copy(src, dst).map_err(|e| format!("Failed to copy image: {e}"))?;
+                    }
+                }
+                Err(_) => {
+                    // Cross-device link or other OS error — fall back to copy.
+                    fs::copy(src, dst).map_err(|e| format!("Failed to copy image: {e}"))?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -354,7 +423,7 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path()).unwrap();
+        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
 
         // frame_003 is unchecked, so only 2 frames exported
         assert_eq!(result.train_count + result.val_count, 2);
@@ -391,7 +460,7 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path());
+        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("No confirmed"));
     }
@@ -412,7 +481,7 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path());
+        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None);
         assert!(result.is_err()); // No frames qualify
     }
 
@@ -432,7 +501,7 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path()).unwrap();
+        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
         assert_eq!(result.train_count + result.val_count, 1);
 
         // Find the label file
@@ -450,7 +519,7 @@ mod tests {
 
         let label_path = found_label.expect("Should have at least one label file");
         let label_content = fs::read_to_string(label_path).unwrap();
-        let parts: Vec<&str> = label_content.trim().split_whitespace().collect();
+        let parts: Vec<&str> = label_content.split_whitespace().collect();
 
         // class + 4 bbox + 3*3 keypoints = 14 parts
         assert_eq!(parts.len(), 14, "Label should have 14 parts, got: {}", label_content);
@@ -507,5 +576,242 @@ mod tests {
         let (csv_path, conf_path) = csv_io::detect_csv_paths(dir.path());
         assert!(csv_path.to_string_lossy().contains("hybrid_report.csv"));
         assert!(conf_path.to_string_lossy().contains("confidence.csv"));
+    }
+
+    // ── New tests ────────────────────────────────────────────────────────────
+
+    /// Verify that `export_yolo_pose` sends a well-formed progress stream:
+    /// - at least one message is received
+    /// - every message has the same `total` equal to train_count + val_count
+    /// - `done` never exceeds `total`
+    /// - the maximum `done` across all messages equals `total` (guaranteed final send)
+    ///
+    /// NOTE: rayon processes frames in parallel so `done` values may arrive out of
+    /// order.  We deliberately do NOT assert strict monotonic ordering.
+    #[test]
+    fn test_export_progress_reaches_total() {
+        let root = tempfile::tempdir().unwrap();
+        let session_dir = root.path().join("subj1").join("cam1").join("sit");
+        fs::create_dir_all(&session_dir).unwrap();
+
+        // Build 50 confirmed frames so the d % 8 throttle path is exercised.
+        let frames: Vec<(String, Status, bool, bool, bool)> = (1..=50)
+            .map(|i| (format!("frame_{i:03}.jpg"), Status::Confirmed, true, true, true))
+            .collect();
+        let frame_refs: Vec<(&str, Status, bool, bool, bool)> = frames
+            .iter()
+            .map(|(n, s, e, a, c)| (n.as_str(), s.clone(), *e, *a, *c))
+            .collect();
+        make_test_session(&session_dir, &frame_refs);
+
+        let info = SessionInfo::from_path(&session_dir, root.path());
+        let output_dir = root.path().join("export_out_progress");
+        fs::create_dir_all(&output_dir).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel::<(usize, usize)>();
+
+        let result =
+            export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, Some(&tx))
+                .unwrap();
+
+        // Drop the sender so the receiver can be drained fully.
+        drop(tx);
+
+        let messages: Vec<(usize, usize)> = rx.iter().collect();
+
+        let expected_total = result.train_count + result.val_count;
+
+        // At least the synthetic (0, total) + the final (total, total) must arrive.
+        assert!(
+            !messages.is_empty(),
+            "progress channel must have received at least one message"
+        );
+
+        // Every message must carry the same total and done <= total.
+        for (done, total) in &messages {
+            assert_eq!(
+                *total, expected_total,
+                "total in progress message {done}/{total} does not match expected {expected_total}"
+            );
+            assert!(
+                *done <= *total,
+                "done={done} exceeds total={total} in progress message"
+            );
+        }
+
+        // The maximum done received must equal total (final guaranteed send).
+        let max_done = messages.iter().map(|(d, _)| *d).max().unwrap_or(0);
+        assert_eq!(
+            max_done, expected_total,
+            "max done across all progress messages must equal total"
+        );
+
+        // The last message sent is always the guaranteed (total, total) final send.
+        let last = messages.last().unwrap();
+        assert_eq!(
+            *last,
+            (expected_total, expected_total),
+            "last progress message must be (total, total)"
+        );
+    }
+
+    /// Verify that `CopyMode::HardLink` produces the same label file contents as
+    /// `CopyMode::Copy` for the same input session, and that the image files exist
+    /// in the correct output directory.
+    #[test]
+    fn test_export_hardlink_mode() {
+        let root = tempfile::tempdir().unwrap();
+        let session_dir = root.path().join("subj1").join("cam1").join("sit");
+        fs::create_dir_all(&session_dir).unwrap();
+
+        // 5 confirmed frames with all keypoints
+        make_test_session(
+            &session_dir,
+            &[
+                ("frame_001.jpg", Status::Confirmed, true, true, true),
+                ("frame_002.jpg", Status::Confirmed, true, true, true),
+                ("frame_003.jpg", Status::Confirmed, true, true, true),
+                ("frame_004.jpg", Status::Confirmed, true, true, true),
+                ("frame_005.jpg", Status::Confirmed, true, true, true),
+            ],
+        );
+
+        let info_hl = SessionInfo::from_path(&session_dir, root.path());
+        let info_cp = info_hl.clone();
+
+        // Export with HardLink
+        let out_hl = root.path().join("export_hardlink");
+        fs::create_dir_all(&out_hl).unwrap();
+        let result_hl =
+            export_yolo_pose(&[info_hl], &out_hl, root.path(), CopyMode::HardLink, None)
+                .unwrap();
+
+        // Export with Copy (to a separate directory)
+        let out_cp = root.path().join("export_copy");
+        fs::create_dir_all(&out_cp).unwrap();
+        let result_cp =
+            export_yolo_pose(&[info_cp], &out_cp, root.path(), CopyMode::Copy, None).unwrap();
+
+        // Both exports must succeed with the same frame counts
+        assert_eq!(result_hl.skipped, 0);
+        assert_eq!(result_cp.skipped, 0);
+        assert_eq!(
+            result_hl.train_count + result_hl.val_count,
+            result_cp.train_count + result_cp.val_count,
+            "HardLink and Copy should export the same number of frames"
+        );
+
+        // All image files must exist in the HardLink output
+        for split in &["train", "val"] {
+            let img_dir = out_hl.join("images").join(split);
+            if let Ok(entries) = fs::read_dir(&img_dir) {
+                for entry in entries.flatten() {
+                    assert!(
+                        entry.path().exists(),
+                        "Image file missing in hardlink export: {}",
+                        entry.path().display()
+                    );
+                }
+            }
+        }
+
+        // Collect label contents from both exports and compare them as sets
+        let collect_labels = |base: &std::path::Path| -> std::collections::HashSet<String> {
+            let mut contents = std::collections::HashSet::new();
+            for split in &["train", "val"] {
+                let label_dir = base.join("labels").join(split);
+                if let Ok(entries) = fs::read_dir(&label_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.extension().map(|e| e == "txt").unwrap_or(false)
+                            && let Ok(c) = fs::read_to_string(&p)
+                        {
+                            contents.insert(c);
+                        }
+                    }
+                }
+            }
+            contents
+        };
+
+        let labels_hl = collect_labels(&out_hl);
+        let labels_cp = collect_labels(&out_cp);
+
+        assert_eq!(
+            labels_hl, labels_cp,
+            "Label file contents must be identical for HardLink and Copy modes"
+        );
+    }
+
+    /// Verify the AlreadyExists fallback in `place_image`: exporting to the same
+    /// output directory twice with `CopyMode::HardLink` must succeed on the second
+    /// run (the existing destination is removed and re-linked) with `skipped == 0`
+    /// and all image files still present.
+    #[test]
+    fn test_export_hardlink_dst_exists_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let session_dir = root.path().join("subj1").join("cam1").join("sit");
+        fs::create_dir_all(&session_dir).unwrap();
+
+        make_test_session(
+            &session_dir,
+            &[
+                ("frame_001.jpg", Status::Confirmed, true, true, true),
+                ("frame_002.jpg", Status::Confirmed, true, true, true),
+                ("frame_003.jpg", Status::Confirmed, true, true, true),
+            ],
+        );
+
+        let out_dir = root.path().join("export_hl_dst_exists");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        // First export — creates the destination files.
+        let info1 = SessionInfo::from_path(&session_dir, root.path());
+        let result1 =
+            export_yolo_pose(&[info1], &out_dir, root.path(), CopyMode::HardLink, None)
+                .unwrap();
+        assert_eq!(result1.skipped, 0);
+
+        // Second export — destination files already exist; exercises AlreadyExists
+        // remove+retry path inside `place_image`.
+        let info2 = SessionInfo::from_path(&session_dir, root.path());
+        let result2 =
+            export_yolo_pose(&[info2], &out_dir, root.path(), CopyMode::HardLink, None)
+                .unwrap();
+
+        assert_eq!(result2.skipped, 0, "second HardLink export must not skip any frame");
+        assert_eq!(
+            result1.train_count + result1.val_count,
+            result2.train_count + result2.val_count,
+            "second export should produce the same number of frames"
+        );
+
+        // All image files must still be present after the second export.
+        let mut image_count = 0usize;
+        for split in &["train", "val"] {
+            let img_dir = out_dir.join("images").join(split);
+            if let Ok(entries) = fs::read_dir(&img_dir) {
+                for entry in entries.flatten() {
+                    if entry
+                        .path()
+                        .extension()
+                        .map(|e| e == "jpg")
+                        .unwrap_or(false)
+                    {
+                        assert!(
+                            entry.path().exists(),
+                            "Image missing after second HardLink export: {}",
+                            entry.path().display()
+                        );
+                        image_count += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            image_count,
+            result2.train_count + result2.val_count,
+            "image file count must equal exported frame count"
+        );
     }
 }
