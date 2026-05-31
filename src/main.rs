@@ -1,3 +1,10 @@
+// Use MiMalloc as the global allocator. egui allocates heavily every frame
+// (tessellation, shape buffers); the default Windows system allocator is slow for
+// that many-small-allocations pattern and tanks frame rate. MiMalloc fixes it.
+// See egui discussions #5587 / #5199.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod angles;
 mod app;
 mod canvas;

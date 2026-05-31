@@ -1,6 +1,6 @@
 [package]
 name = "keypoint-editor"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Neck posture 3-keypoint annotation editor for AIAA pipeline"
 
@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 rfd = "0.15"
 rand = "0.8"
 rayon = "1"
+mimalloc = "0.1"
 chrono = "0.4"
 
 [profile.release]
@@ -23,6 +24,11 @@ opt-level = "z"
 lto = true
 strip = true
 codegen-units = 1
+
+# Compile dependencies (incl. the zune-jpeg image decoder) at full speed,
+# while keeping our own binary size-optimized. Speeds up per-frame JPEG decode.
+[profile.release.package."*"]
+opt-level = 3
 
 [dev-dependencies]
 tempfile = "3.27.0"

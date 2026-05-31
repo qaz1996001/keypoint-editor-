@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0] - 2026-06-01
+
+Async export — the UI no longer freezes during dataset export.
+
+### Added
+- **Non-blocking export**: the Session Browser "Export Done" button now runs on a background thread with a live progress bar; the window stays responsive during large exports (previously the entire copy loop blocked egui's update thread).
+- **Hard-link export mode**: optional "Hard-link (faster, same disk)" checkbox uses `fs::hard_link` with an automatic copy fallback (cross-volume / destination-exists). Near-zero cost when source and output are on the same volume.
+- **Parallel export copy**: image copying is rayon-parallelized. Deterministic — the seeded train/val shuffle and split stay single-threaded before the parallel region, so output is byte-identical to the serial version.
+- **Project scaffolding**: `rustfmt.toml`, `CONTRIBUTING.md`, clippy `[lints]` config, expanded `.gitignore`.
+- 3 new export tests (41 → 44 total): progress reaches total, hard-link label-equivalence, hard-link destination-exists fallback.
+
+### Changed
+- **`export_yolo_pose` signature**: now takes `copy_mode: CopyMode` and `progress: Option<&std::sync::mpsc::Sender<(usize, usize)>>`.
+- **`SessionInfo`**: derives `Debug, Clone, PartialEq` (enables moving an owned snapshot into the export worker thread).
+- **Release profile**: dependencies built at `opt-level = 3` (faster image decode) while the binary stays size-optimized (`[profile.release.package."*"]`).
+
+### Fixed
+- **UI scrubbing lag on Windows**: switched the global allocator to MiMalloc (`src/main.rs`). egui allocates heavily every frame (tessellation/shape buffers); the default Windows system allocator couldn't keep up and capped the frame rate, making slider scrubbing feel laggy. MiMalloc restores a steady 60 FPS. Root-caused by frame profiling — JPEG decode was only ~8 ms, so the bottleneck was per-frame allocation, not image loading. (See egui discussions #5587 / #5199.)
+
+### Dependencies Added
+- `rayon = "1"` (parallel export copy)
+- `mimalloc = "0.1"` (faster global allocator — fixes Windows UI frame-rate)
+
 ## [0.2.0] - 2026-04-05
 
 Full Python parity release. All 20 feature gaps closed. Architecture refactored.
