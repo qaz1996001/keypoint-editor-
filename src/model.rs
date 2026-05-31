@@ -1,7 +1,6 @@
 /// Data model structures for keypoint annotations.
 ///
 /// Contains: KeypointData, Status, Classification, FrameAnnotation, KP_NAMES.
-
 use std::collections::HashMap;
 
 use crate::angles;
@@ -69,8 +68,8 @@ impl Classification {
     pub fn as_str(&self) -> &'static str {
         match self {
             Classification::None => "",
-            Classification::Natural => "\u{81ea}\u{7136}",   // 自然
-            Classification::Flexion => "\u{524d}\u{50be}",   // 前傾
+            Classification::Natural => "\u{81ea}\u{7136}", // 自然
+            Classification::Flexion => "\u{524d}\u{50be}", // 前傾
             Classification::Extension => "\u{5f8c}\u{4ef0}", // 後仰
         }
     }
@@ -87,9 +86,9 @@ impl Classification {
     pub fn color(&self) -> Option<(u8, u8, u8)> {
         match self {
             Classification::None => None,
-            Classification::Natural => Some((102, 153, 204)),   // #6699cc
-            Classification::Flexion => Some((204, 102, 51)),    // #cc6633
-            Classification::Extension => Some((102, 204, 51)),  // #66cc33
+            Classification::Natural => Some((102, 153, 204)), // #6699cc
+            Classification::Flexion => Some((204, 102, 51)),  // #cc6633
+            Classification::Extension => Some((102, 204, 51)), // #66cc33
         }
     }
 
@@ -100,8 +99,15 @@ impl Classification {
 
 /// Extra keypoint names from ViTPose hybrid CSV (read-only reference points).
 pub const EXTRA_KP_NAMES: [&str; 9] = [
-    "L_Eye", "R_Eye", "L_Ear", "R_Ear",
-    "L_Shoulder", "R_Shoulder", "L_Hip", "R_Hip", "ShoulderMid",
+    "L_Eye",
+    "R_Eye",
+    "L_Ear",
+    "R_Ear",
+    "L_Shoulder",
+    "R_Shoulder",
+    "L_Hip",
+    "R_Hip",
+    "ShoulderMid",
 ];
 
 #[derive(Debug, Clone)]
@@ -166,11 +172,7 @@ impl FrameAnnotation {
         self.cva = None;
         self.hta = None;
 
-        if self.ear.visible
-            && self.c7.visible
-            && self.ear.x.is_some()
-            && self.c7.x.is_some()
-        {
+        if self.ear.visible && self.c7.visible && self.ear.x.is_some() && self.c7.x.is_some() {
             self.cva = Some(angles::compute_cva(
                 self.ear.x.unwrap(),
                 self.ear.y.unwrap(),
@@ -180,11 +182,7 @@ impl FrameAnnotation {
         }
 
         // HTA only needs eye + ear (CM03 definition: eye-ear vs vertical)
-        if self.eye.visible
-            && self.ear.visible
-            && self.eye.x.is_some()
-            && self.ear.x.is_some()
-        {
+        if self.eye.visible && self.ear.visible && self.eye.x.is_some() && self.ear.x.is_some() {
             self.hta = angles::compute_hta(
                 self.eye.x.unwrap(),
                 self.eye.y.unwrap(),
@@ -206,9 +204,18 @@ mod tests {
     #[test]
     fn test_classification_from_str() {
         assert_eq!(Classification::from_str(""), Classification::None);
-        assert_eq!(Classification::from_str("\u{81ea}\u{7136}"), Classification::Natural);
-        assert_eq!(Classification::from_str("\u{524d}\u{50be}"), Classification::Flexion);
-        assert_eq!(Classification::from_str("\u{5f8c}\u{4ef0}"), Classification::Extension);
+        assert_eq!(
+            Classification::from_str("\u{81ea}\u{7136}"),
+            Classification::Natural
+        );
+        assert_eq!(
+            Classification::from_str("\u{524d}\u{50be}"),
+            Classification::Flexion
+        );
+        assert_eq!(
+            Classification::from_str("\u{5f8c}\u{4ef0}"),
+            Classification::Extension
+        );
         assert_eq!(Classification::from_str("garbage"), Classification::None);
         assert_eq!(Classification::from_str("  "), Classification::None);
     }

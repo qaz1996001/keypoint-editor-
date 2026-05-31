@@ -45,7 +45,8 @@ pub const C_PRIMARY_CONTAINER: egui::Color32 = egui::Color32::from_rgb(0x58, 0xa
 /// #67df70 — secondary accent (confirmed / ok).
 pub const C_SECONDARY: egui::Color32 = egui::Color32::from_rgb(0x67, 0xdf, 0x70);
 
-/// #93d9c8 — tertiary accent.
+/// #93d9c8 — tertiary accent. Reserved for future use (part of the token palette).
+#[allow(dead_code)]
 pub const C_TERTIARY: egui::Color32 = egui::Color32::from_rgb(0x93, 0xd9, 0xc8);
 
 /// #ffb4ab — error / danger.

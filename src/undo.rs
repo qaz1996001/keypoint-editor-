@@ -75,7 +75,11 @@ impl UndoStack {
 mod tests {
     use super::*;
 
-    fn make_cmd(name: &str, old: (Option<f64>, Option<f64>), new: (Option<f64>, Option<f64>)) -> MoveKeypointCommand {
+    fn make_cmd(
+        name: &str,
+        old: (Option<f64>, Option<f64>),
+        new: (Option<f64>, Option<f64>),
+    ) -> MoveKeypointCommand {
         MoveKeypointCommand {
             frame_idx: 0,
             kp_name: name.to_string(),
@@ -89,7 +93,11 @@ mod tests {
     #[test]
     fn test_push_and_undo() {
         let mut stack = UndoStack::new();
-        stack.push(make_cmd("eye", (Some(10.0), Some(20.0)), (Some(30.0), Some(40.0))));
+        stack.push(make_cmd(
+            "eye",
+            (Some(10.0), Some(20.0)),
+            (Some(30.0), Some(40.0)),
+        ));
 
         assert!(stack.can_undo());
         let cmd = stack.undo().unwrap();
@@ -101,7 +109,11 @@ mod tests {
     #[test]
     fn test_undo_redo() {
         let mut stack = UndoStack::new();
-        stack.push(make_cmd("eye", (Some(10.0), Some(20.0)), (Some(30.0), Some(40.0))));
+        stack.push(make_cmd(
+            "eye",
+            (Some(10.0), Some(20.0)),
+            (Some(30.0), Some(40.0)),
+        ));
 
         stack.undo();
         assert!(stack.can_redo());
@@ -114,12 +126,24 @@ mod tests {
     #[test]
     fn test_push_after_undo_discards_redo() {
         let mut stack = UndoStack::new();
-        stack.push(make_cmd("eye", (Some(10.0), Some(20.0)), (Some(30.0), Some(40.0))));
-        stack.push(make_cmd("ear", (Some(50.0), Some(60.0)), (Some(70.0), Some(80.0))));
+        stack.push(make_cmd(
+            "eye",
+            (Some(10.0), Some(20.0)),
+            (Some(30.0), Some(40.0)),
+        ));
+        stack.push(make_cmd(
+            "ear",
+            (Some(50.0), Some(60.0)),
+            (Some(70.0), Some(80.0)),
+        ));
 
         stack.undo(); // undo ear move
         // Now push a new command, which should discard the ear move from redo
-        stack.push(make_cmd("c7", (Some(90.0), Some(100.0)), (Some(110.0), Some(120.0))));
+        stack.push(make_cmd(
+            "c7",
+            (Some(90.0), Some(100.0)),
+            (Some(110.0), Some(120.0)),
+        ));
 
         assert!(!stack.can_redo()); // ear move is gone
         assert!(stack.can_undo());
@@ -131,9 +155,21 @@ mod tests {
     #[test]
     fn test_multiple_undos() {
         let mut stack = UndoStack::new();
-        stack.push(make_cmd("eye", (Some(1.0), Some(1.0)), (Some(2.0), Some(2.0))));
-        stack.push(make_cmd("ear", (Some(3.0), Some(3.0)), (Some(4.0), Some(4.0))));
-        stack.push(make_cmd("c7", (Some(5.0), Some(5.0)), (Some(6.0), Some(6.0))));
+        stack.push(make_cmd(
+            "eye",
+            (Some(1.0), Some(1.0)),
+            (Some(2.0), Some(2.0)),
+        ));
+        stack.push(make_cmd(
+            "ear",
+            (Some(3.0), Some(3.0)),
+            (Some(4.0), Some(4.0)),
+        ));
+        stack.push(make_cmd(
+            "c7",
+            (Some(5.0), Some(5.0)),
+            (Some(6.0), Some(6.0)),
+        ));
 
         let cmd3 = stack.undo().unwrap();
         assert_eq!(cmd3.kp_name, "c7");

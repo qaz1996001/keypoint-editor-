@@ -9,9 +9,9 @@ Branch: `feat/hud-ui` · Maintained by the orchestrator (context-manager role). 
 | Setup | claudedocs scaffold + `feat/hud-ui` base commit | ✅ done |
 | Decompose | task-decomposition-expert: formal M1–M9 tasks + shared contract | ✅ done → `claudedocs/hud-ui-contract.md` |
 | Phase 0 | Contract skeleton commit (compiles with stubs) | ⏳ in progress |
-| Phase 1 | Wide parallel fan-out (per-module worktrees) | ⬜ pending |
-| Phase 2 | Ordered integration merges into `feat/hud-ui` | ⬜ pending |
-| Phase 3 | QA + correction loop | ⬜ pending |
+| Phase 1 | Wide parallel fan-out (per-module worktrees) | ✅ done (wave1: cores/theme/anim; wave2: classic/canvas/browser/shell; wave3: hud_editor) |
+| Phase 2 | Ordered integration merges into `feat/hud-ui` | ✅ done (per-file checkout; 147 tests pass) |
+| Phase 3 | QA + correction loop | ✅ done (code-reviewer APPROVE-WITH-NITS, review-agent ACCEPT; pulse+reticle fixed; clippy 51→18) |
 
 Legend: ⬜ pending · ⏳ in progress · ✅ done · ❌ blocked
 

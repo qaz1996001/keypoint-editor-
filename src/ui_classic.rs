@@ -207,13 +207,13 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                 ui.colored_label(status_color, format!("[{}]", ann.status.as_str()));
 
                 // Classification label
-                if ann.classification.is_some() {
-                    if let Some((r, g, b)) = ann.classification.color() {
-                        ui.colored_label(
-                            Color32::from_rgb(r, g, b),
-                            format!("[{}]", ann.classification.as_str()),
-                        );
-                    }
+                if ann.classification.is_some()
+                    && let Some((r, g, b)) = ann.classification.color()
+                {
+                    ui.colored_label(
+                        Color32::from_rgb(r, g, b),
+                        format!("[{}]", ann.classification.as_str()),
+                    );
                 }
 
                 // Baseline info — use core accessor for natural_count
@@ -608,10 +608,11 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
     // Update baseline if a Natural frame's keypoints were moved.
     // Checked *after* CentralPanel to avoid borrow issues — same as app.rs.
-    if let Some(ann) = core.annotations.get(core.current_idx) {
-        if ann.classification == Classification::Natural && core.dirty {
-            core.update_baseline();
-        }
+    if let Some(ann) = core.annotations.get(core.current_idx)
+        && ann.classification == Classification::Natural
+        && core.dirty
+    {
+        core.update_baseline();
     }
 
     output

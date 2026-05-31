@@ -6,14 +6,11 @@
 ///
 /// File encoding: UTF-8 with BOM (EF BB BF). Float precision: 1 decimal for
 /// coordinates, 2 decimals for angles. Status: unchecked/confirmed/corrected.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{
-    Classification, FrameAnnotation, KeypointData, Status, EXTRA_KP_NAMES,
-};
+use crate::model::{Classification, EXTRA_KP_NAMES, FrameAnnotation, KeypointData, Status};
 
 // ── CSV helpers ──
 
@@ -59,7 +56,11 @@ pub fn detect_csv_paths(session_dir: &Path) -> (PathBuf, PathBuf) {
     let legacy_conf = session_dir.join("confidence.csv");
 
     if hybrid_csv.exists() {
-        let conf = if hybrid_conf.exists() { hybrid_conf } else { legacy_conf };
+        let conf = if hybrid_conf.exists() {
+            hybrid_conf
+        } else {
+            legacy_conf
+        };
         (hybrid_csv, conf)
     } else {
         (legacy_csv, legacy_conf)
@@ -87,10 +88,10 @@ pub fn load_confidence(session_dir: &Path) -> HashMap<String, HashMap<String, St
         .from_reader(content.as_bytes());
 
     for result in rdr.deserialize::<HashMap<String, String>>() {
-        if let Ok(row) = result {
-            if let Some(img) = row.get("Image") {
-                map.insert(img.trim().to_string(), row);
-            }
+        if let Ok(row) = result
+            && let Some(img) = row.get("Image")
+        {
+            map.insert(img.trim().to_string(), row);
         }
     }
     map
@@ -107,7 +108,8 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
         .map_err(|e| format!("Failed to read {}: {e}", csv_path.display()))?;
     let content = strip_bom(&content);
 
-    let is_hybrid = csv_path.file_name()
+    let is_hybrid = csv_path
+        .file_name()
         .map(|n| n.to_string_lossy().contains("hybrid_report"))
         .unwrap_or(false);
 
@@ -131,13 +133,13 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
             continue;
         }
 
-        let get = |key: &str| -> Option<f64> {
-            row.get(key).and_then(|s| parse_float(s))
-        };
+        let get = |key: &str| -> Option<f64> { row.get(key).and_then(|s| parse_float(s)) };
 
         let conf_row = conf_map.get(&img_name);
         let get_conf = |key: &str| -> Option<f64> {
-            conf_row.and_then(|r| r.get(key)).and_then(|s| parse_float(s))
+            conf_row
+                .and_then(|r| r.get(key))
+                .and_then(|s| parse_float(s))
         };
 
         let status_str = row.get("Status").map(|s| s.as_str()).unwrap_or("");
@@ -177,12 +179,15 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
                 let ey = get(&format!("{ek_name}_Y"));
                 let ec = get_conf(&format!("{ek_name}_Conf"));
                 if ex.is_some() && ey.is_some() {
-                    extra_keypoints.insert(ek_name.to_string(), KeypointData {
-                        x: ex,
-                        y: ey,
-                        visible: true,
-                        conf: ec,
-                    });
+                    extra_keypoints.insert(
+                        ek_name.to_string(),
+                        KeypointData {
+                            x: ex,
+                            y: ey,
+                            visible: true,
+                            conf: ec,
+                        },
+                    );
                 }
             }
         }
@@ -192,10 +197,25 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
         if is_hybrid {
             // Columns managed by the editor (we don't store these in raw_extra)
             let managed: std::collections::HashSet<&str> = [
-                "Image", "Eye_X", "Eye_Y", "Ear_X", "Ear_Y", "C7_X", "C7_Y",
-                "CVA", "HTA", "\u{0394}CVA", "\u{0394}HTA", "DCVA", "DHTA",
-                "Status", "Classification",
-            ].iter().copied().collect();
+                "Image",
+                "Eye_X",
+                "Eye_Y",
+                "Ear_X",
+                "Ear_Y",
+                "C7_X",
+                "C7_Y",
+                "CVA",
+                "HTA",
+                "\u{0394}CVA",
+                "\u{0394}HTA",
+                "DCVA",
+                "DHTA",
+                "Status",
+                "Classification",
+            ]
+            .iter()
+            .copied()
+            .collect();
 
             for (key, val) in &row {
                 if !managed.contains(key.as_str()) {
@@ -215,7 +235,7 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
             delta_hta: get("\u{0394}HTA").or_else(|| get("DHTA")), // ΔHTA or DHTA
             status,
             classification: Classification::from_str(
-                row.get("Classification").map(|s| s.as_str()).unwrap_or("")
+                row.get("Classification").map(|s| s.as_str()).unwrap_or(""),
             ),
             extra_keypoints,
             raw_extra_fields,
@@ -229,27 +249,58 @@ pub fn load_session(session_dir: &Path) -> Result<Vec<FrameAnnotation>, String> 
 /// If the session originally used hybrid_report.csv, saves back to it with all extra columns preserved.
 pub fn save_session(session_dir: &Path, annotations: &[FrameAnnotation]) -> Result<(), String> {
     let (csv_path, _) = detect_csv_paths(session_dir);
-    let is_hybrid = csv_path.file_name()
+    let is_hybrid = csv_path
+        .file_name()
         .map(|n| n.to_string_lossy().contains("hybrid_report"))
         .unwrap_or(false);
 
     // For legacy CSV that does not exist yet, fall back to CVA_HTA_report.csv
-    let csv_path = if csv_path.exists() { csv_path } else { session_dir.join("CVA_HTA_report.csv") };
+    let csv_path = if csv_path.exists() {
+        csv_path
+    } else {
+        session_dir.join("CVA_HTA_report.csv")
+    };
 
     let mut output = String::from("\u{FEFF}"); // UTF-8 BOM
 
     if is_hybrid {
         // Hybrid CSV fieldnames (matching Python)
         let hybrid_fields = [
-            "Image", "Eye_X", "Eye_Y", "Ear_X", "Ear_Y", "C7_X", "C7_Y",
-            "CVA", "HTA", "FHD", "DCVA", "DHTA",
-            "Status", "Classification",
-            "Eye_Side", "Ear_Side", "C7_Source",
-            "L_Eye_X", "L_Eye_Y", "R_Eye_X", "R_Eye_Y",
-            "L_Ear_X", "L_Ear_Y", "R_Ear_X", "R_Ear_Y",
-            "L_Shoulder_X", "L_Shoulder_Y", "R_Shoulder_X", "R_Shoulder_Y",
-            "L_Hip_X", "L_Hip_Y", "R_Hip_X", "R_Hip_Y",
-            "ShoulderMid_X", "ShoulderMid_Y",
+            "Image",
+            "Eye_X",
+            "Eye_Y",
+            "Ear_X",
+            "Ear_Y",
+            "C7_X",
+            "C7_Y",
+            "CVA",
+            "HTA",
+            "FHD",
+            "DCVA",
+            "DHTA",
+            "Status",
+            "Classification",
+            "Eye_Side",
+            "Ear_Side",
+            "C7_Source",
+            "L_Eye_X",
+            "L_Eye_Y",
+            "R_Eye_X",
+            "R_Eye_Y",
+            "L_Ear_X",
+            "L_Ear_Y",
+            "R_Ear_X",
+            "R_Ear_Y",
+            "L_Shoulder_X",
+            "L_Shoulder_Y",
+            "R_Shoulder_X",
+            "R_Shoulder_Y",
+            "L_Hip_X",
+            "L_Hip_Y",
+            "R_Hip_X",
+            "R_Hip_Y",
+            "ShoulderMid_X",
+            "ShoulderMid_Y",
         ];
         output.push_str(&hybrid_fields.join(","));
         output.push('\n');
@@ -260,27 +311,59 @@ pub fn save_session(session_dir: &Path, annotations: &[FrameAnnotation]) -> Resu
             let (c7_x, c7_y) = fmt_kp(&ann.c7, 1);
             let cva = fmt_float(ann.cva, 2);
             let hta = fmt_float(ann.hta, 2);
-            let delta_cva = if i == 0 { String::new() } else { fmt_float(ann.delta_cva, 2) };
-            let delta_hta = if i == 0 { String::new() } else { fmt_float(ann.delta_hta, 2) };
+            let delta_cva = if i == 0 {
+                String::new()
+            } else {
+                fmt_float(ann.delta_cva, 2)
+            };
+            let delta_hta = if i == 0 {
+                String::new()
+            } else {
+                fmt_float(ann.delta_hta, 2)
+            };
             let fhd = ann.raw_extra_fields.get("FHD").cloned().unwrap_or_default();
 
             // Build managed values
             let mut vals: Vec<String> = vec![
                 ann.image_name.clone(),
-                eye_x, eye_y, ear_x, ear_y, c7_x, c7_y,
-                cva, hta, fhd, delta_cva, delta_hta,
+                eye_x,
+                eye_y,
+                ear_x,
+                ear_y,
+                c7_x,
+                c7_y,
+                cva,
+                hta,
+                fhd,
+                delta_cva,
+                delta_hta,
                 ann.status.as_str().to_string(),
                 ann.classification.as_str().to_string(),
             ];
 
             // Extra fields from raw_extra_fields
             let extra_cols = [
-                "Eye_Side", "Ear_Side", "C7_Source",
-                "L_Eye_X", "L_Eye_Y", "R_Eye_X", "R_Eye_Y",
-                "L_Ear_X", "L_Ear_Y", "R_Ear_X", "R_Ear_Y",
-                "L_Shoulder_X", "L_Shoulder_Y", "R_Shoulder_X", "R_Shoulder_Y",
-                "L_Hip_X", "L_Hip_Y", "R_Hip_X", "R_Hip_Y",
-                "ShoulderMid_X", "ShoulderMid_Y",
+                "Eye_Side",
+                "Ear_Side",
+                "C7_Source",
+                "L_Eye_X",
+                "L_Eye_Y",
+                "R_Eye_X",
+                "R_Eye_Y",
+                "L_Ear_X",
+                "L_Ear_Y",
+                "R_Ear_X",
+                "R_Ear_Y",
+                "L_Shoulder_X",
+                "L_Shoulder_Y",
+                "R_Shoulder_X",
+                "R_Shoulder_Y",
+                "L_Hip_X",
+                "L_Hip_Y",
+                "R_Hip_X",
+                "R_Hip_Y",
+                "ShoulderMid_X",
+                "ShoulderMid_Y",
             ];
             for col in extra_cols {
                 vals.push(ann.raw_extra_fields.get(col).cloned().unwrap_or_default());
@@ -291,7 +374,9 @@ pub fn save_session(session_dir: &Path, annotations: &[FrameAnnotation]) -> Resu
         }
     } else {
         // Legacy CSV
-        output.push_str("Image,Eye_X,Eye_Y,Ear_X,Ear_Y,C7_X,C7_Y,CVA,HTA,DCVA,DHTA,Status,Classification\n");
+        output.push_str(
+            "Image,Eye_X,Eye_Y,Ear_X,Ear_Y,C7_X,C7_Y,CVA,HTA,DCVA,DHTA,Status,Classification\n",
+        );
 
         for (i, ann) in annotations.iter().enumerate() {
             let (eye_x, eye_y) = fmt_kp(&ann.eye, 1);
@@ -299,14 +384,30 @@ pub fn save_session(session_dir: &Path, annotations: &[FrameAnnotation]) -> Resu
             let (c7_x, c7_y) = fmt_kp(&ann.c7, 1);
             let cva = fmt_float(ann.cva, 2);
             let hta = fmt_float(ann.hta, 2);
-            let delta_cva = if i == 0 { String::new() } else { fmt_float(ann.delta_cva, 2) };
-            let delta_hta = if i == 0 { String::new() } else { fmt_float(ann.delta_hta, 2) };
+            let delta_cva = if i == 0 {
+                String::new()
+            } else {
+                fmt_float(ann.delta_cva, 2)
+            };
+            let delta_hta = if i == 0 {
+                String::new()
+            } else {
+                fmt_float(ann.delta_hta, 2)
+            };
 
             output.push_str(&format!(
                 "{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
                 ann.image_name,
-                eye_x, eye_y, ear_x, ear_y, c7_x, c7_y,
-                cva, hta, delta_cva, delta_hta,
+                eye_x,
+                eye_y,
+                ear_x,
+                ear_y,
+                c7_x,
+                c7_y,
+                cva,
+                hta,
+                delta_cva,
+                delta_hta,
                 ann.status.as_str(),
                 ann.classification.as_str()
             ));
@@ -490,9 +591,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let anns = vec![FrameAnnotation {
             image_name: "test.jpg".to_string(),
-            eye: KeypointData { x: Some(1.0), y: Some(2.0), visible: true, conf: None },
-            ear: KeypointData { x: Some(3.0), y: Some(4.0), visible: true, conf: None },
-            c7: KeypointData { x: Some(5.0), y: Some(6.0), visible: true, conf: None },
+            eye: KeypointData {
+                x: Some(1.0),
+                y: Some(2.0),
+                visible: true,
+                conf: None,
+            },
+            ear: KeypointData {
+                x: Some(3.0),
+                y: Some(4.0),
+                visible: true,
+                conf: None,
+            },
+            c7: KeypointData {
+                x: Some(5.0),
+                y: Some(6.0),
+                visible: true,
+                conf: None,
+            },
             cva: Some(78.69),
             hta: Some(45.0),
             delta_cva: None,
@@ -513,9 +629,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let anns = vec![FrameAnnotation {
             image_name: "test.jpg".to_string(),
-            eye: KeypointData { x: Some(1.0), y: Some(2.0), visible: true, conf: None },
-            ear: KeypointData { x: Some(3.0), y: Some(4.0), visible: true, conf: None },
-            c7: KeypointData { x: None, y: None, visible: false, conf: None },
+            eye: KeypointData {
+                x: Some(1.0),
+                y: Some(2.0),
+                visible: true,
+                conf: None,
+            },
+            ear: KeypointData {
+                x: Some(3.0),
+                y: Some(4.0),
+                visible: true,
+                conf: None,
+            },
+            c7: KeypointData {
+                x: None,
+                y: None,
+                visible: false,
+                conf: None,
+            },
             cva: None,
             hta: None,
             delta_cva: None,
@@ -569,7 +700,11 @@ mod tests {
         // First data line (frame 0): delta should be empty, classification empty
         assert!(lines[1].ends_with(",,unchecked,"), "got: {}", lines[1]);
         // Second data line: delta should have values
-        assert!(lines[2].contains("5.00,3.00,confirmed,"), "got: {}", lines[2]);
+        assert!(
+            lines[2].contains("5.00,3.00,confirmed,"),
+            "got: {}",
+            lines[2]
+        );
     }
 
     #[test]
@@ -616,24 +751,39 @@ mod tests {
         let anns = vec![
             FrameAnnotation {
                 image_name: "f1.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(80.0), hta: Some(45.0), delta_cva: None, delta_hta: None,
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(80.0),
+                hta: Some(45.0),
+                delta_cva: None,
+                delta_hta: None,
                 status: Status::Unchecked,
                 classification: Classification::Natural,
                 ..Default::default()
             },
             FrameAnnotation {
                 image_name: "f2.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(82.0), hta: Some(47.0), delta_cva: None, delta_hta: None,
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(82.0),
+                hta: Some(47.0),
+                delta_cva: None,
+                delta_hta: None,
                 status: Status::Unchecked,
                 classification: Classification::Natural,
                 ..Default::default()
             },
             FrameAnnotation {
                 image_name: "f3.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(70.0), hta: Some(50.0), delta_cva: None, delta_hta: None,
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(70.0),
+                hta: Some(50.0),
+                delta_cva: None,
+                delta_hta: None,
                 status: Status::Unchecked,
                 classification: Classification::Flexion,
                 ..Default::default()
@@ -648,16 +798,19 @@ mod tests {
 
     #[test]
     fn test_compute_baseline_no_natural() {
-        let anns = vec![
-            FrameAnnotation {
-                image_name: "f1.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(80.0), hta: Some(45.0), delta_cva: None, delta_hta: None,
-                status: Status::Unchecked,
-                classification: Classification::Flexion,
-                ..Default::default()
-            },
-        ];
+        let anns = vec![FrameAnnotation {
+            image_name: "f1.jpg".to_string(),
+            eye: KeypointData::default(),
+            ear: KeypointData::default(),
+            c7: KeypointData::default(),
+            cva: Some(80.0),
+            hta: Some(45.0),
+            delta_cva: None,
+            delta_hta: None,
+            status: Status::Unchecked,
+            classification: Classification::Flexion,
+            ..Default::default()
+        }];
 
         let (b_cva, b_hta) = compute_baseline(&anns);
         assert_eq!(b_cva, None);
@@ -669,17 +822,31 @@ mod tests {
         let mut anns = vec![
             FrameAnnotation {
                 image_name: "f1.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(80.0), hta: Some(45.0), delta_cva: None, delta_hta: None,
-                status: Status::Unchecked, classification: Classification::Natural,
-                extra_keypoints: HashMap::new(), raw_extra_fields: HashMap::new(),
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(80.0),
+                hta: Some(45.0),
+                delta_cva: None,
+                delta_hta: None,
+                status: Status::Unchecked,
+                classification: Classification::Natural,
+                extra_keypoints: HashMap::new(),
+                raw_extra_fields: HashMap::new(),
             },
             FrameAnnotation {
                 image_name: "f2.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(75.0), hta: Some(48.0), delta_cva: None, delta_hta: None,
-                status: Status::Unchecked, classification: Classification::Flexion,
-                extra_keypoints: HashMap::new(), raw_extra_fields: HashMap::new(),
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(75.0),
+                hta: Some(48.0),
+                delta_cva: None,
+                delta_hta: None,
+                status: Status::Unchecked,
+                classification: Classification::Flexion,
+                extra_keypoints: HashMap::new(),
+                raw_extra_fields: HashMap::new(),
             },
         ];
 
@@ -700,17 +867,31 @@ mod tests {
         let mut anns = vec![
             FrameAnnotation {
                 image_name: "f1.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(80.0), hta: Some(45.0), delta_cva: None, delta_hta: None,
-                status: Status::Unchecked, classification: Classification::default(),
-                extra_keypoints: HashMap::new(), raw_extra_fields: HashMap::new(),
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(80.0),
+                hta: Some(45.0),
+                delta_cva: None,
+                delta_hta: None,
+                status: Status::Unchecked,
+                classification: Classification::default(),
+                extra_keypoints: HashMap::new(),
+                raw_extra_fields: HashMap::new(),
             },
             FrameAnnotation {
                 image_name: "f2.jpg".to_string(),
-                eye: KeypointData::default(), ear: KeypointData::default(), c7: KeypointData::default(),
-                cva: Some(75.0), hta: Some(48.0), delta_cva: None, delta_hta: None,
-                status: Status::Unchecked, classification: Classification::default(),
-                extra_keypoints: HashMap::new(), raw_extra_fields: HashMap::new(),
+                eye: KeypointData::default(),
+                ear: KeypointData::default(),
+                c7: KeypointData::default(),
+                cva: Some(75.0),
+                hta: Some(48.0),
+                delta_cva: None,
+                delta_hta: None,
+                status: Status::Unchecked,
+                classification: Classification::default(),
+                extra_keypoints: HashMap::new(),
+                raw_extra_fields: HashMap::new(),
             },
         ];
 

@@ -237,14 +237,14 @@ impl BrowserCore {
     /// Spawn a child editor process for the selected session, passing `--ui <mode>`.
     pub fn open_selected(&self, ui_mode: crate::shell::UiMode) {
         let Some(idx) = self.selected_idx else { return };
-        if let Some(path) = self.sessions.get(idx) {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe)
-                    .arg(path)
-                    .arg("--ui")
-                    .arg(ui_mode.as_arg())
-                    .spawn();
-            }
+        if let Some(path) = self.sessions.get(idx)
+            && let Ok(exe) = std::env::current_exe()
+        {
+            let _ = std::process::Command::new(exe)
+                .arg(path)
+                .arg("--ui")
+                .arg(ui_mode.as_arg())
+                .spawn();
         }
     }
 
@@ -359,7 +359,7 @@ mod tests {
             fs::create_dir_all(p).unwrap();
             create_test_session(p, 2, 2);
         }
-        let sessions: Vec<PathBuf> = paths.iter().cloned().collect();
+        let sessions: Vec<PathBuf> = paths.to_vec();
         let core = BrowserCore::new(sessions, root.path().to_path_buf());
 
         let subjects = core.unique_values("subject");

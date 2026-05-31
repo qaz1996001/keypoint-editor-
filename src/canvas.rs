@@ -2,11 +2,10 @@
 ///
 /// Handles: image display, zoom/pan, keypoint drag, placement, Ctrl+click removal.
 /// Uses on-demand repaint (only repaints when state changes).
-
 use eframe::egui;
 use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2};
 
-use crate::data::{FrameAnnotation, KP_NAMES, EXTRA_KP_NAMES};
+use crate::data::{EXTRA_KP_NAMES, FrameAnnotation, KP_NAMES};
 use crate::undo::{MoveKeypointCommand, UndoStack};
 
 // ── Constants ──
@@ -18,11 +17,16 @@ const SKELETON: [(&str, &str); 2] = [("eye", "ear"), ("ear", "c7")];
 
 /// Extra skeleton connections (ViTPose reference points).
 const EXTRA_SKELETON: [(&str, &str); 11] = [
-    ("L_Eye", "R_Eye"), ("L_Ear", "R_Ear"),
-    ("L_Shoulder", "R_Shoulder"), ("L_Shoulder", "L_Hip"),
-    ("R_Shoulder", "R_Hip"), ("L_Shoulder", "L_Ear"),
-    ("R_Shoulder", "R_Ear"), ("L_Eye", "L_Ear"),
-    ("R_Eye", "R_Ear"), ("ShoulderMid", "L_Shoulder"),
+    ("L_Eye", "R_Eye"),
+    ("L_Ear", "R_Ear"),
+    ("L_Shoulder", "R_Shoulder"),
+    ("L_Shoulder", "L_Hip"),
+    ("R_Shoulder", "R_Hip"),
+    ("L_Shoulder", "L_Ear"),
+    ("R_Shoulder", "R_Ear"),
+    ("L_Eye", "L_Ear"),
+    ("R_Eye", "R_Ear"),
+    ("ShoulderMid", "L_Shoulder"),
     ("ShoulderMid", "R_Shoulder"),
 ];
 
@@ -125,7 +129,10 @@ impl CanvasState {
 
     /// Cycle to next keypoint.
     pub fn select_next_kp(&mut self) {
-        let idx = KP_NAMES.iter().position(|&n| n == self.selected_kp).unwrap_or(0);
+        let idx = KP_NAMES
+            .iter()
+            .position(|&n| n == self.selected_kp)
+            .unwrap_or(0);
         self.selected_kp = KP_NAMES[(idx + 1) % KP_NAMES.len()].to_string();
     }
 
@@ -196,19 +203,25 @@ pub fn draw_canvas(
         Pos2::new(state.offset.x, state.offset.y),
         Vec2::new(img_w * state.scale, img_h * state.scale),
     );
-    painter.image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    painter.image(
+        tex.id(),
+        img_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
 
     // Handle scroll (zoom at cursor)
     let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-    if scroll != 0.0 && response.hovered() {
-        if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
-            let (img_x, img_y) = state.widget_to_img(pointer.x, pointer.y);
-            let factor = if scroll > 0.0 { 1.05 } else { 1.0 / 1.05 };
-            state.scale = (state.scale * factor).clamp(0.1, 20.0);
-            state.offset.x = pointer.x - img_x as f32 * state.scale;
-            state.offset.y = pointer.y - img_y as f32 * state.scale;
-            ui.ctx().request_repaint();
-        }
+    if scroll != 0.0
+        && response.hovered()
+        && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
+    {
+        let (img_x, img_y) = state.widget_to_img(pointer.x, pointer.y);
+        let factor = if scroll > 0.0 { 1.05 } else { 1.0 / 1.05 };
+        state.scale = (state.scale * factor).clamp(0.1, 20.0);
+        state.offset.x = pointer.x - img_x as f32 * state.scale;
+        state.offset.y = pointer.y - img_y as f32 * state.scale;
+        ui.ctx().request_repaint();
     }
 
     let Some(ann) = ann else {
@@ -219,12 +232,15 @@ pub fn draw_canvas(
     for (kp1_name, kp2_name) in &SKELETON {
         let kp1 = ann.keypoint(kp1_name);
         let kp2 = ann.keypoint(kp2_name);
-        if let (Some(k1), Some(k2)) = (kp1, kp2) {
-            if k1.visible && k2.visible && k1.x.is_some() && k2.x.is_some() {
-                let p1 = state.img_to_widget(k1.x.unwrap(), k1.y.unwrap());
-                let p2 = state.img_to_widget(k2.x.unwrap(), k2.y.unwrap());
-                painter.line_segment([p1, p2], Stroke::new(2.0, Color32::YELLOW));
-            }
+        if let (Some(k1), Some(k2)) = (kp1, kp2)
+            && k1.visible
+            && k2.visible
+            && k1.x.is_some()
+            && k2.x.is_some()
+        {
+            let p1 = state.img_to_widget(k1.x.unwrap(), k1.y.unwrap());
+            let p2 = state.img_to_widget(k2.x.unwrap(), k2.y.unwrap());
+            painter.line_segment([p1, p2], Stroke::new(2.0, Color32::YELLOW));
         }
     }
 
@@ -263,24 +279,27 @@ pub fn draw_canvas(
             if let (Some(k1), Some(k2)) = (
                 ann.extra_keypoints.get(*kp1_name),
                 ann.extra_keypoints.get(*kp2_name),
-            ) {
-                if k1.visible && k2.visible && k1.x.is_some() && k2.x.is_some() {
-                    let p1 = state.img_to_widget(k1.x.unwrap(), k1.y.unwrap());
-                    let p2 = state.img_to_widget(k2.x.unwrap(), k2.y.unwrap());
-                    let color = Color32::from_rgba_unmultiplied(180, 180, 180, 60);
-                    painter.line_segment([p1, p2], Stroke::new(1.0, color));
-                }
+            ) && k1.visible
+                && k2.visible
+                && k1.x.is_some()
+                && k2.x.is_some()
+            {
+                let p1 = state.img_to_widget(k1.x.unwrap(), k1.y.unwrap());
+                let p2 = state.img_to_widget(k2.x.unwrap(), k2.y.unwrap());
+                let color = Color32::from_rgba_unmultiplied(180, 180, 180, 60);
+                painter.line_segment([p1, p2], Stroke::new(1.0, color));
             }
         }
 
         // Draw extra keypoint circles
         for ekp_name in EXTRA_KP_NAMES {
-            if let Some(kp) = ann.extra_keypoints.get(ekp_name) {
-                if kp.visible && kp.x.is_some() {
-                    let pt = state.img_to_widget(kp.x.unwrap(), kp.y.unwrap());
-                    let color = extra_kp_color(ekp_name);
-                    painter.circle_filled(pt, EXTRA_KP_RADIUS, color);
-                }
+            if let Some(kp) = ann.extra_keypoints.get(ekp_name)
+                && kp.visible
+                && kp.x.is_some()
+            {
+                let pt = state.img_to_widget(kp.x.unwrap(), kp.y.unwrap());
+                let color = extra_kp_color(ekp_name);
+                painter.circle_filled(pt, EXTRA_KP_RADIUS, color);
             }
         }
     }
@@ -288,24 +307,22 @@ pub fn draw_canvas(
     // ── Mouse interaction ──
 
     // Right-click / middle-click drag: pan
-    if response.drag_started_by(egui::PointerButton::Secondary)
-        || response.drag_started_by(egui::PointerButton::Middle)
+    if (response.drag_started_by(egui::PointerButton::Secondary)
+        || response.drag_started_by(egui::PointerButton::Middle))
+        && let Some(pos) = response.interact_pointer_pos()
     {
-        if let Some(pos) = response.interact_pointer_pos() {
-            state.panning = true;
-            state.pan_start = pos;
-            state.pan_offset_start = state.offset;
-        }
+        state.panning = true;
+        state.pan_start = pos;
+        state.pan_offset_start = state.offset;
     }
 
     if state.panning {
-        if response.dragged_by(egui::PointerButton::Secondary)
-            || response.dragged_by(egui::PointerButton::Middle)
+        if (response.dragged_by(egui::PointerButton::Secondary)
+            || response.dragged_by(egui::PointerButton::Middle))
+            && let Some(pos) = response.interact_pointer_pos()
         {
-            if let Some(pos) = response.interact_pointer_pos() {
-                state.offset = state.pan_offset_start + (pos - state.pan_start);
-                ui.ctx().request_repaint();
-            }
+            state.offset = state.pan_offset_start + (pos - state.pan_start);
+            ui.ctx().request_repaint();
         }
         if response.drag_stopped_by(egui::PointerButton::Secondary)
             || response.drag_stopped_by(egui::PointerButton::Middle)
@@ -317,101 +334,101 @@ pub fn draw_canvas(
     }
 
     // Left-click interactions
-    if response.clicked() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let ctrl = ui.input(|i| i.modifiers.ctrl);
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let ctrl = ui.input(|i| i.modifiers.ctrl);
 
-            if ctrl {
-                // Ctrl+click: remove nearest keypoint
-                if let Some(nearest) = find_nearest_kp(ann, state, pos) {
-                    let kp = ann.keypoint(&nearest).unwrap();
+        if ctrl {
+            // Ctrl+click: remove nearest keypoint
+            if let Some(nearest) = find_nearest_kp(ann, state, pos) {
+                let kp = ann.keypoint(&nearest).unwrap();
+                let old_x = kp.x;
+                let old_y = kp.y;
+                undo_stack.push(MoveKeypointCommand {
+                    frame_idx,
+                    kp_name: nearest.clone(),
+                    old_x,
+                    old_y,
+                    new_x: None,
+                    new_y: None,
+                });
+                apply_kp_position(ann, &nearest, None, None);
+                ann.status = crate::data::Status::Corrected;
+                action.kp_moved = true;
+                action.command_pushed = true;
+                ui.ctx().request_repaint();
+            }
+        } else if let Some(placing) = state.placing_kp.take() {
+            // Place mode: place keypoint at click position
+            let (ix, iy) = state.widget_to_img(pos.x, pos.y);
+            let kp = ann.keypoint(&placing);
+            let (old_x, old_y) = kp.map(|k| (k.x, k.y)).unwrap_or((None, None));
+            undo_stack.push(MoveKeypointCommand {
+                frame_idx,
+                kp_name: placing.clone(),
+                old_x,
+                old_y,
+                new_x: Some(ix),
+                new_y: Some(iy),
+            });
+            apply_kp_position(ann, &placing, Some(ix), Some(iy));
+            ann.status = crate::data::Status::Corrected;
+            state.selected_kp = placing;
+            action.kp_moved = true;
+            action.command_pushed = true;
+            ui.ctx().request_repaint();
+        } else if find_nearest_kp(ann, state, pos).is_none() {
+            // Click empty area: place first missing keypoint
+            for &name in &KP_NAMES {
+                let kp = ann.keypoint(name).unwrap();
+                if !kp.visible || kp.x.is_none() {
+                    let (ix, iy) = state.widget_to_img(pos.x, pos.y);
                     let old_x = kp.x;
                     let old_y = kp.y;
                     undo_stack.push(MoveKeypointCommand {
                         frame_idx,
-                        kp_name: nearest.clone(),
+                        kp_name: name.to_string(),
                         old_x,
                         old_y,
-                        new_x: None,
-                        new_y: None,
+                        new_x: Some(ix),
+                        new_y: Some(iy),
                     });
-                    apply_kp_position(ann, &nearest, None, None);
+                    apply_kp_position(ann, name, Some(ix), Some(iy));
                     ann.status = crate::data::Status::Corrected;
+                    state.selected_kp = name.to_string();
                     action.kp_moved = true;
                     action.command_pushed = true;
                     ui.ctx().request_repaint();
-                }
-            } else if let Some(placing) = state.placing_kp.take() {
-                // Place mode: place keypoint at click position
-                let (ix, iy) = state.widget_to_img(pos.x, pos.y);
-                let kp = ann.keypoint(&placing);
-                let (old_x, old_y) = kp.map(|k| (k.x, k.y)).unwrap_or((None, None));
-                undo_stack.push(MoveKeypointCommand {
-                    frame_idx,
-                    kp_name: placing.clone(),
-                    old_x,
-                    old_y,
-                    new_x: Some(ix),
-                    new_y: Some(iy),
-                });
-                apply_kp_position(ann, &placing, Some(ix), Some(iy));
-                ann.status = crate::data::Status::Corrected;
-                state.selected_kp = placing;
-                action.kp_moved = true;
-                action.command_pushed = true;
-                ui.ctx().request_repaint();
-            } else if find_nearest_kp(ann, state, pos).is_none() {
-                // Click empty area: place first missing keypoint
-                for &name in &KP_NAMES {
-                    let kp = ann.keypoint(name).unwrap();
-                    if !kp.visible || kp.x.is_none() {
-                        let (ix, iy) = state.widget_to_img(pos.x, pos.y);
-                        let old_x = kp.x;
-                        let old_y = kp.y;
-                        undo_stack.push(MoveKeypointCommand {
-                            frame_idx,
-                            kp_name: name.to_string(),
-                            old_x,
-                            old_y,
-                            new_x: Some(ix),
-                            new_y: Some(iy),
-                        });
-                        apply_kp_position(ann, name, Some(ix), Some(iy));
-                        ann.status = crate::data::Status::Corrected;
-                        state.selected_kp = name.to_string();
-                        action.kp_moved = true;
-                        action.command_pushed = true;
-                        ui.ctx().request_repaint();
-                        break;
-                    }
+                    break;
                 }
             }
         }
     }
 
     // Drag start: grab nearest keypoint
-    if response.drag_started_by(egui::PointerButton::Primary) && state.dragging_kp.is_none() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            if let Some(nearest) = find_nearest_kp(ann, state, pos) {
-                let kp = ann.keypoint(&nearest).unwrap();
-                state.dragging_kp = Some(nearest.clone());
-                state.selected_kp = nearest;
-                state.drag_start = Some((kp.x.unwrap(), kp.y.unwrap()));
-                ui.ctx().request_repaint();
-            }
-        }
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && state.dragging_kp.is_none()
+        && let Some(pos) = response.interact_pointer_pos()
+        && let Some(nearest) = find_nearest_kp(ann, state, pos)
+    {
+        let kp = ann.keypoint(&nearest).unwrap();
+        state.dragging_kp = Some(nearest.clone());
+        state.selected_kp = nearest;
+        state.drag_start = Some((kp.x.unwrap(), kp.y.unwrap()));
+        ui.ctx().request_repaint();
     }
 
     // Dragging: update keypoint position in real-time
     if let Some(ref dragging) = state.dragging_kp {
-        if response.dragged_by(egui::PointerButton::Primary) {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let (ix, iy) = state.widget_to_img(pos.x, pos.y);
-                apply_kp_position(ann, dragging, Some(ix), Some(iy));
-                ann.recompute_angles();
-                action.kp_moved = true;
-                ui.ctx().request_repaint();
-            }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let (ix, iy) = state.widget_to_img(pos.x, pos.y);
+            apply_kp_position(ann, dragging, Some(ix), Some(iy));
+            ann.recompute_angles();
+            action.kp_moved = true;
+            ui.ctx().request_repaint();
         }
 
         // Drag end: push undo command
@@ -465,16 +482,16 @@ fn find_nearest_kp(ann: &FrameAnnotation, state: &CanvasState, pos: Pos2) -> Opt
     let mut best: Option<(String, f32)> = None;
 
     for &name in &KP_NAMES {
-        let Some(kp) = ann.keypoint(name) else { continue; };
+        let Some(kp) = ann.keypoint(name) else {
+            continue;
+        };
         if !kp.visible || kp.x.is_none() {
             continue;
         }
         let pt = state.img_to_widget(kp.x.unwrap(), kp.y.unwrap());
         let dist = pos.distance(pt);
-        if dist < KP_GRAB_RADIUS {
-            if best.as_ref().map_or(true, |(_, d)| dist < *d) {
-                best = Some((name.to_string(), dist));
-            }
+        if dist < KP_GRAB_RADIUS && best.as_ref().is_none_or(|(_, d)| dist < *d) {
+            best = Some((name.to_string(), dist));
         }
     }
 

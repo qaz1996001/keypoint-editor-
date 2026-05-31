@@ -1,5 +1,4 @@
 /// Session discovery: find and describe annotation sessions on disk.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -45,9 +44,7 @@ pub struct SessionInfo {
 
 impl SessionInfo {
     pub fn from_path(session_dir: &Path, root: &Path) -> Self {
-        let rel = session_dir
-            .strip_prefix(root)
-            .unwrap_or(session_dir);
+        let rel = session_dir.strip_prefix(root).unwrap_or(session_dir);
         let parts: Vec<&str> = rel
             .components()
             .filter_map(|c| c.as_os_str().to_str())

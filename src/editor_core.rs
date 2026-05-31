@@ -168,39 +168,35 @@ impl EditorCore {
         self.texture = None;
         self.img_size = None;
 
-        if let Some(path) = img_path {
-            if let Ok(img_data) = std::fs::read(&path) {
-                if let Ok(img) = image::load_from_memory(&img_data) {
-                    let rgba = img.to_rgba8();
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let pixels = rgba.into_raw();
-                    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-                    let texture = ctx.load_texture(
-                        format!("frame_{}", self.current_idx),
-                        color_image,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.img_size = Some([size[0] as f32, size[1] as f32]);
-                    self.texture = Some(texture);
-                }
-            }
+        if let Some(path) = img_path
+            && let Ok(img_data) = std::fs::read(&path)
+            && let Ok(img) = image::load_from_memory(&img_data)
+        {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let pixels = rgba.into_raw();
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
+            let texture = ctx.load_texture(
+                format!("frame_{}", self.current_idx),
+                color_image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.img_size = Some([size[0] as f32, size[1] as f32]);
+            self.texture = Some(texture);
         }
 
         self.loaded_frame_idx = Some(self.current_idx);
     }
 
-    /// Signal that the image for `current_idx` has been loaded.
-    ///
-    /// Thin helper kept for backward compatibility.  Prefer calling
-    /// `load_current_image` directly; this is equivalent to setting
-    /// `loaded_frame_idx` without uploading a texture.
+    /// Mark the image for `current_idx` as loaded (used by tests to drive
+    /// load-state without an egui context).
+    #[allow(dead_code)]
     pub fn mark_image_loaded(&mut self) {
         self.loaded_frame_idx = Some(self.current_idx);
     }
 
     /// Return `true` if the UI should (re)load the image for `current_idx`.
-    ///
-    /// Thin helper kept for backward compatibility.
+    #[allow(dead_code)]
     pub fn needs_image_load(&self) -> bool {
         if self.annotations.is_empty() {
             return false;
@@ -215,11 +211,11 @@ impl EditorCore {
     /// Only Unchecked frames have their status promoted; Confirmed / Corrected frames
     /// are left unchanged. In both cases the editor advances to the next frame.
     pub fn confirm_current(&mut self) {
-        if let Some(ann) = self.annotations.get_mut(self.current_idx) {
-            if ann.status == Status::Unchecked {
-                ann.status = Status::Confirmed;
-                self.dirty = true;
-            }
+        if let Some(ann) = self.annotations.get_mut(self.current_idx)
+            && ann.status == Status::Unchecked
+        {
+            ann.status = Status::Confirmed;
+            self.dirty = true;
         }
         // Advance to next frame
         if self.current_idx + 1 < self.annotations.len() {
@@ -272,25 +268,25 @@ impl EditorCore {
     /// Mirrors `EditorApp::delete_selected_kp` from `app.rs` verbatim.
     pub fn delete_selected_kp(&mut self) {
         let kp_name = self.canvas_state.selected_kp.clone();
-        if let Some(ann) = self.annotations.get(self.current_idx) {
-            if let Some(kp) = ann.keypoint(&kp_name) {
-                if kp.visible && kp.x.is_some() {
-                    let old_x = kp.x;
-                    let old_y = kp.y;
-                    self.undo_stack.push(MoveKeypointCommand {
-                        frame_idx: self.current_idx,
-                        kp_name: kp_name.clone(),
-                        old_x,
-                        old_y,
-                        new_x: None,
-                        new_y: None,
-                    });
-                    let ann = &mut self.annotations[self.current_idx];
-                    apply_kp_position(ann, &kp_name, None, None);
-                    ann.status = Status::Corrected;
-                    self.dirty = true;
-                }
-            }
+        if let Some(ann) = self.annotations.get(self.current_idx)
+            && let Some(kp) = ann.keypoint(&kp_name)
+            && kp.visible
+            && kp.x.is_some()
+        {
+            let old_x = kp.x;
+            let old_y = kp.y;
+            self.undo_stack.push(MoveKeypointCommand {
+                frame_idx: self.current_idx,
+                kp_name: kp_name.clone(),
+                old_x,
+                old_y,
+                new_x: None,
+                new_y: None,
+            });
+            let ann = &mut self.annotations[self.current_idx];
+            apply_kp_position(ann, &kp_name, None, None);
+            ann.status = Status::Corrected;
+            self.dirty = true;
         }
     }
 
@@ -454,10 +450,10 @@ impl EditorCore {
     /// Return the active status message text if it is still within the TTL window,
     /// or `None` if there is no message or it has expired.
     pub fn active_status_message(&self) -> Option<&str> {
-        if let Some((ref msg, created)) = self.status_message {
-            if created.elapsed() < Duration::from_secs(STATUS_MESSAGE_TTL_SECS) {
-                return Some(msg.as_str());
-            }
+        if let Some((ref msg, created)) = self.status_message
+            && created.elapsed() < Duration::from_secs(STATUS_MESSAGE_TTL_SECS)
+        {
+            return Some(msg.as_str());
         }
         None
     }
@@ -839,7 +835,7 @@ mod tests {
         let anns = vec![
             // Frame 0: Natural with hand-set CVA matching baseline
             {
-                let mut a = FrameAnnotation {
+                let a = FrameAnnotation {
                     image_name: "f0.jpg".to_string(),
                     eye: KeypointData::default(),
                     ear: KeypointData::default(),

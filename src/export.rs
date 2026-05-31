@@ -2,16 +2,15 @@
 ///
 /// Outputs: images/{train,val}/, labels/{train,val}/, data.yaml, manifest.json
 /// Format matches convert_to_yolo_pose.py output exactly.
-
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rand::seq::SliceRandom;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
 use rayon::prelude::*;
 
 use crate::csv_io;
@@ -85,10 +84,7 @@ pub fn export_yolo_pose(
                 (ann.ear.x, ann.ear.y, ann.ear.visible),
                 (ann.c7.x, ann.c7.y, ann.c7.visible),
             ];
-            let n_vis = kps
-                .iter()
-                .filter(|(x, _y, v)| *v && x.is_some())
-                .count();
+            let n_vis = kps.iter().filter(|(x, _y, v)| *v && x.is_some()).count();
             if n_vis < 2 {
                 continue;
             }
@@ -114,10 +110,7 @@ pub fn export_yolo_pose(
                 }
             };
 
-            let uid = format!(
-                "{}_{}_{}_{base}",
-                info.subject, info.camera, info.position
-            );
+            let uid = format!("{}_{}_{}_{base}", info.subject, info.camera, info.position);
 
             all_samples.push(ExportSample {
                 uid,
@@ -379,13 +372,10 @@ mod tests {
         img.save(path).unwrap();
     }
 
-    fn make_test_session(
-        dir: &Path,
-        frames: &[(&str, Status, bool, bool, bool)],
-    ) {
+    fn make_test_session(dir: &Path, frames: &[(&str, Status, bool, bool, bool)]) {
         // frames: (name, status, has_eye, has_ear, has_c7)
         let mut csv_content = String::from(
-            "\u{FEFF}Image,Eye_X,Eye_Y,Ear_X,Ear_Y,C7_X,C7_Y,CVA,HTA,\u{0394}CVA,\u{0394}HTA,Status,Classification\n"
+            "\u{FEFF}Image,Eye_X,Eye_Y,Ear_X,Ear_Y,C7_X,C7_Y,CVA,HTA,\u{0394}CVA,\u{0394}HTA,Status,Classification\n",
         );
         for (name, status, has_eye, has_ear, has_c7) in frames {
             let eye_x = if *has_eye { "100.0" } else { "" };
@@ -423,7 +413,8 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
+        let result =
+            export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
 
         // frame_003 is unchecked, so only 2 frames exported
         assert_eq!(result.train_count + result.val_count, 2);
@@ -501,7 +492,8 @@ mod tests {
         let output_dir = root.path().join("export_out");
         fs::create_dir_all(&output_dir).unwrap();
 
-        let result = export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
+        let result =
+            export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, None).unwrap();
         assert_eq!(result.train_count + result.val_count, 1);
 
         // Find the label file
@@ -510,7 +502,12 @@ mod tests {
             let label_dir = output_dir.join("labels").join(split);
             if let Ok(entries) = fs::read_dir(&label_dir) {
                 for entry in entries.flatten() {
-                    if entry.path().extension().map(|e| e == "txt").unwrap_or(false) {
+                    if entry
+                        .path()
+                        .extension()
+                        .map(|e| e == "txt")
+                        .unwrap_or(false)
+                    {
                         found_label = Some(entry.path());
                     }
                 }
@@ -522,11 +519,16 @@ mod tests {
         let parts: Vec<&str> = label_content.split_whitespace().collect();
 
         // class + 4 bbox + 3*3 keypoints = 14 parts
-        assert_eq!(parts.len(), 14, "Label should have 14 parts, got: {}", label_content);
+        assert_eq!(
+            parts.len(),
+            14,
+            "Label should have 14 parts, got: {}",
+            label_content
+        );
         assert_eq!(parts[0], "0", "Class should be 0");
 
         // All keypoints visible (eye, ear, c7): vis should be 2
-        assert_eq!(parts[7], "2");  // eye vis
+        assert_eq!(parts[7], "2"); // eye vis
         assert_eq!(parts[10], "2"); // ear vis
         assert_eq!(parts[13], "2"); // c7 vis
     }
@@ -564,7 +566,11 @@ mod tests {
 
         let (csv_path, conf_path) = csv_io::detect_csv_paths(dir.path());
         assert!(csv_path.to_string_lossy().contains("hybrid_report.csv"));
-        assert!(conf_path.to_string_lossy().contains("hybrid_confidence.csv"));
+        assert!(
+            conf_path
+                .to_string_lossy()
+                .contains("hybrid_confidence.csv")
+        );
     }
 
     #[test]
@@ -596,7 +602,15 @@ mod tests {
 
         // Build 50 confirmed frames so the d % 8 throttle path is exercised.
         let frames: Vec<(String, Status, bool, bool, bool)> = (1..=50)
-            .map(|i| (format!("frame_{i:03}.jpg"), Status::Confirmed, true, true, true))
+            .map(|i| {
+                (
+                    format!("frame_{i:03}.jpg"),
+                    Status::Confirmed,
+                    true,
+                    true,
+                    true,
+                )
+            })
             .collect();
         let frame_refs: Vec<(&str, Status, bool, bool, bool)> = frames
             .iter()
@@ -611,8 +625,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<(usize, usize)>();
 
         let result =
-            export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, Some(&tx))
-                .unwrap();
+            export_yolo_pose(&[info], &output_dir, root.path(), CopyMode::Copy, Some(&tx)).unwrap();
 
         // Drop the sender so the receiver can be drained fully.
         drop(tx);
@@ -683,8 +696,7 @@ mod tests {
         let out_hl = root.path().join("export_hardlink");
         fs::create_dir_all(&out_hl).unwrap();
         let result_hl =
-            export_yolo_pose(&[info_hl], &out_hl, root.path(), CopyMode::HardLink, None)
-                .unwrap();
+            export_yolo_pose(&[info_hl], &out_hl, root.path(), CopyMode::HardLink, None).unwrap();
 
         // Export with Copy (to a separate directory)
         let out_cp = root.path().join("export_copy");
@@ -768,18 +780,19 @@ mod tests {
         // First export — creates the destination files.
         let info1 = SessionInfo::from_path(&session_dir, root.path());
         let result1 =
-            export_yolo_pose(&[info1], &out_dir, root.path(), CopyMode::HardLink, None)
-                .unwrap();
+            export_yolo_pose(&[info1], &out_dir, root.path(), CopyMode::HardLink, None).unwrap();
         assert_eq!(result1.skipped, 0);
 
         // Second export — destination files already exist; exercises AlreadyExists
         // remove+retry path inside `place_image`.
         let info2 = SessionInfo::from_path(&session_dir, root.path());
         let result2 =
-            export_yolo_pose(&[info2], &out_dir, root.path(), CopyMode::HardLink, None)
-                .unwrap();
+            export_yolo_pose(&[info2], &out_dir, root.path(), CopyMode::HardLink, None).unwrap();
 
-        assert_eq!(result2.skipped, 0, "second HardLink export must not skip any frame");
+        assert_eq!(
+            result2.skipped, 0,
+            "second HardLink export must not skip any frame"
+        );
         assert_eq!(
             result1.train_count + result1.val_count,
             result2.train_count + result2.val_count,

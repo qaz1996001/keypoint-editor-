@@ -36,7 +36,7 @@ use crate::browser_core::BrowserCore;
 use crate::hud_theme::{
     C_BACKGROUND, C_ERROR, C_ON_SURFACE, C_ON_SURFACE_VARIANT, C_OUTLINE_VARIANT, C_PRIMARY,
     C_SECONDARY, C_SURFACE_BRIGHT, C_SURFACE_CONTAINER, C_SURFACE_CONTAINER_HIGH,
-    C_SURFACE_CONTAINER_LOWEST, C_WARN, body_font, label_xs_mono, mono_font,
+    C_SURFACE_CONTAINER_LOWEST, C_WARN, label_xs_mono, mono_font,
 };
 use crate::shell::{UiMode, ViewOutput};
 

@@ -1,5 +1,4 @@
 /// UI utilities shared across windows (editor and session browser).
-
 use eframe::egui;
 
 /// Load a CJK font into egui so Chinese characters render correctly.
