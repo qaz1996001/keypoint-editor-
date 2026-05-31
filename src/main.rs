@@ -5,20 +5,42 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+// Reused unchanged modules
 mod angles;
-mod app;
 mod canvas;
 mod csv_io;
 mod data;
 mod export;
 mod model;
 mod session;
-mod session_browser;
 mod ui_util;
 mod undo;
 
-use clap::Parser;
+// Phase-0 skeleton: new architecture modules
+mod browser_core;
+mod editor_core;
+mod hud_anim;
+mod hud_browser;
+mod hud_canvas;
+mod hud_editor;
+mod hud_theme;
+mod shell;
+mod ui_classic;
+mod ui_hud;
+
+// src/app.rs and src/session_browser.rs are kept on disk as reference for
+// later agents but are no longer compiled (mod declarations removed).
+
+use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
+
+/// Which UI skin to launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+enum UiArg {
+    #[default]
+    Classic,
+    Hud,
+}
 
 #[derive(Parser)]
 #[command(name = "keypoint-editor")]
@@ -30,6 +52,10 @@ struct Cli {
     /// Scan subdirectories for all sessions
     #[arg(long)]
     recursive: bool,
+
+    /// UI skin: classic (default) or hud
+    #[arg(long, value_enum, default_value_t = UiArg::Classic)]
+    ui: UiArg,
 }
 
 fn main() -> eframe::Result<()> {
@@ -40,6 +66,11 @@ fn main() -> eframe::Result<()> {
     }
 
     let cli = Cli::parse();
+
+    let mode = match cli.ui {
+        UiArg::Classic => shell::UiMode::Classic,
+        UiArg::Hud => shell::UiMode::Hud,
+    };
 
     let (path, recursive) = if let Some(p) = cli.path {
         (p, cli.recursive)
@@ -61,13 +92,13 @@ fn main() -> eframe::Result<()> {
             eprintln!("No sessions found in {}", path.display());
             return Ok(());
         }
-        session_browser::run_session_browser(sessions, path)
+        shell::run_session_browser(sessions, path, mode)
     } else {
         if !csv_io::has_report_csv(&path) {
             eprintln!("No report CSV in {}", path.display());
             return Ok(());
         }
-        app::run_editor(path)
+        shell::run_editor(path, mode)
     }
 }
 

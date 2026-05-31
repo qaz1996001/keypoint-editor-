@@ -6,9 +6,9 @@ Branch: `feat/hud-ui` · Maintained by the orchestrator (context-manager role). 
 
 | Phase | Description | Status |
 |-------|-------------|--------|
-| Setup | claudedocs scaffold + `feat/hud-ui` base commit | ⏳ in progress |
-| Decompose | task-decomposition-expert: formal M1–M9 tasks + shared contract | ⬜ pending |
-| Phase 0 | Contract skeleton commit (compiles with stubs) | ⬜ pending |
+| Setup | claudedocs scaffold + `feat/hud-ui` base commit | ✅ done |
+| Decompose | task-decomposition-expert: formal M1–M9 tasks + shared contract | ✅ done → `claudedocs/hud-ui-contract.md` |
+| Phase 0 | Contract skeleton commit (compiles with stubs) | ⏳ in progress |
 | Phase 1 | Wide parallel fan-out (per-module worktrees) | ⬜ pending |
 | Phase 2 | Ordered integration merges into `feat/hud-ui` | ⬜ pending |
 | Phase 3 | QA + correction loop | ⬜ pending |
