@@ -29,7 +29,7 @@
 use std::f32::consts::TAU;
 
 use eframe::egui;
-use egui::{Color32, Mesh, Pos2, Rect, Stroke, TextureId, Vec2};
+use egui::{Color32, Mesh, Pos2, Rect, Stroke, Vec2};
 
 use crate::canvas::{CanvasAction, CanvasState, kp_color};
 use crate::data::{FrameAnnotation, KP_NAMES};
@@ -93,6 +93,9 @@ pub struct HudViewportParams<'a> {
     pub time: f64,
     /// Name of the currently selected keypoint (e.g. `"eye"`, `"ear"`, `"c7"`).
     pub selected_kp: &'a str,
+    /// `Some(start_time)` when a confirm-flash pulse is in progress; `None` otherwise.
+    /// Set via egui temp data key `"hud_confirm_pulse"` by `hud_editor::show`.
+    pub confirm_pulse_start: Option<f64>,
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -155,13 +158,14 @@ pub fn draw_hud_viewport(
 
         // ── 3. Reticle on active keypoint ─────────────────────────────────────
         let active_kp = ann_ref.keypoint(params.selected_kp);
-        if let Some(kp) = active_kp {
-            if kp.visible && kp.x.is_some() {
-                let pt = state.img_to_widget(kp.x.unwrap(), kp.y.unwrap());
-                let angle = hud_anim::reticle_angle(params.time);
-                let kp_color_val = kp_color(params.selected_kp);
-                draw_reticle(&painter, pt, RETICLE_RADIUS, angle, kp_color_val);
-            }
+        if let Some(kp) = active_kp
+            && kp.visible
+            && kp.x.is_some()
+        {
+            let pt = state.img_to_widget(kp.x.unwrap(), kp.y.unwrap());
+            let angle = hud_anim::reticle_angle(params.time);
+            let kp_color_val = kp_color(params.selected_kp);
+            draw_reticle(&painter, pt, RETICLE_RADIUS, angle, kp_color_val);
         }
 
         // ── 4. Floating confidence labels ─────────────────────────────────────
@@ -231,6 +235,30 @@ pub fn draw_hud_viewport(
         live_color,
     );
 
+    // ── 9. Confirm-flash ring (`@keyframes flash`) ────────────────────────────
+    //
+    // When a frame is confirmed (Space / Confirm button), `hud_editor::show`
+    // stores the start time in egui temp data under `"hud_confirm_pulse"`.
+    // `hud_anim::pulse(time, start, 0.5)` returns `Some(t ∈ [0,1])` for 0.5 s,
+    // then `None`.  We map:
+    //   radius = RETICLE_RADIUS * 2.0 + t * 48.0   (expands outward)
+    //   alpha  = (1.0 - t) * 200                    (fades to transparent)
+    // matching the CSS `flash` keyframe: box-shadow spread 0→14 px, opacity 0.7→0.
+    if let Some(start) = params.confirm_pulse_start
+        && let Some(t) = hud_anim::pulse(params.time, start, 0.5)
+    {
+        let pulse_radius = RETICLE_RADIUS * 2.0 + t * 48.0;
+        let pulse_alpha = ((1.0 - t) * 200.0) as u8;
+        let pulse_color = Color32::from_rgba_unmultiplied(
+            C_SECONDARY.r(),
+            C_SECONDARY.g(),
+            C_SECONDARY.b(),
+            pulse_alpha,
+        );
+        let centre = rect.center();
+        painter.circle_stroke(centre, pulse_radius, Stroke::new(2.0, pulse_color));
+    }
+
     action
 }
 
@@ -244,7 +272,6 @@ pub fn draw_hud_viewport(
 /// the centre of the image.
 pub fn draw_magnifier(
     ui: &mut egui::Ui,
-    state: &CanvasState,
     texture: Option<&egui::TextureHandle>,
     img_size: Option<[f32; 2]>,
     ann: Option<&FrameAnnotation>,
@@ -291,7 +318,7 @@ pub fn draw_magnifier(
     // ── Texture sub-rect via Mesh ─────────────────────────────────────────────
     // `Mesh::with_texture` + `add_rect_with_uv` is the egui-idiomatic way to
     // render an arbitrary UV sub-region of a texture into a destination rect.
-    let mut mesh = Mesh::with_texture(TextureId::from(tex.id()));
+    let mut mesh = Mesh::with_texture(tex.id());
     mesh.add_rect_with_uv(dest_rect, uv_rect, Color32::WHITE);
     painter.add(egui::Shape::mesh(mesh));
 
@@ -452,27 +479,30 @@ pub fn draw_vignette(painter: &egui::Painter, rect: Rect) {
 /// Matches the SVG `<circle class="animate-spin-slow" stroke-dasharray="0.5 0.5">`.
 /// RETICLE_DASH_COUNT dash segments are computed as pairs of arc start/end angles,
 /// with the entire ring rotated by `angle` (from `hud_anim::reticle_angle`).
+///
+/// Each dash arc is approximated with `DASH_SEGS` consecutive `line_segment` calls.
+/// A single `Vec<Pos2>` is allocated once before the outer loop and reused (cleared
+/// at the top of each iteration) to avoid 16 heap allocations per frame.
 fn draw_reticle(painter: &egui::Painter, centre: Pos2, radius: f32, angle: f32, color: Color32) {
     let stroke = Stroke::new(RETICLE_STROKE, color);
     let step = TAU / RETICLE_DASH_COUNT as f32;
     let dash_arc = step * RETICLE_DASH_FILL;
-    let segments = 6usize; // line segments per dash arc
+    const DASH_SEGS: usize = 6; // line segments per dash arc
 
+    // One allocation shared across all 16 dashes.
+    let mut pts: Vec<Pos2> = Vec::with_capacity(DASH_SEGS + 1);
     for i in 0..RETICLE_DASH_COUNT {
+        pts.clear();
         let start_angle = angle + i as f32 * step;
         let end_angle = start_angle + dash_arc;
-        // Approximate the arc with `segments` line segments.
-        let mut pts: Vec<Pos2> = (0..=segments)
-            .map(|s| {
-                let a = start_angle + (s as f32 / segments as f32) * (end_angle - start_angle);
-                centre + Vec2::new(a.cos() * radius, a.sin() * radius)
-            })
-            .collect();
+        // Approximate the arc with DASH_SEGS line segments.
+        for s in 0..=DASH_SEGS {
+            let a = start_angle + (s as f32 / DASH_SEGS as f32) * (end_angle - start_angle);
+            pts.push(centre + Vec2::new(a.cos() * radius, a.sin() * radius));
+        }
         for pair in pts.windows(2) {
             painter.line_segment([pair[0], pair[1]], stroke);
         }
-        // Silence unused variable warning on the last iteration's mutation.
-        pts.clear();
     }
 }
 
@@ -506,19 +536,21 @@ mod tests {
             frame_idx: 3,
             time: 1.23,
             selected_kp: "ear",
+            confirm_pulse_start: None,
         };
         assert_eq!(params.frame_idx, 3);
         assert_eq!(params.selected_kp, "ear");
         assert!((params.time - 1.23).abs() < 1e-9);
         assert_eq!(params.img_size, Some([640.0, 480.0]));
+        assert!(params.confirm_pulse_start.is_none());
     }
 
     /// Corner bracket constants match CSS spec.
     #[test]
     fn bracket_constants_match_css() {
         // `.hud-corner` width/height: 16px, top/left: 6px
-        assert_eq!(BRACKET_ARM, 16.0);
-        assert_eq!(BRACKET_INSET, 6.0);
+        const { assert!(BRACKET_ARM == 16.0) };
+        const { assert!(BRACKET_INSET == 6.0) };
         // opacity: 0.6 → alpha ≈ 153
         assert!((BRACKET_ALPHA as f32 - 0.6 * 255.0).abs() < 1.5);
     }
@@ -527,27 +559,27 @@ mod tests {
     #[test]
     fn scanline_constants_match_css() {
         // `.scanline { height: 42px }`
-        assert_eq!(SCANLINE_H, 42.0);
+        const { assert!(SCANLINE_H == 42.0) };
     }
 
     /// Magnifier zoom factor.
     #[test]
     fn magnifier_zoom_is_3x() {
-        assert_eq!(MAG_ZOOM, 3.0);
+        const { assert!(MAG_ZOOM == 3.0) };
     }
 
     /// Reticle dash count > 0 and fill in (0,1).
     #[test]
     fn reticle_params_valid() {
-        assert!(RETICLE_DASH_COUNT > 0);
-        assert!(RETICLE_DASH_FILL > 0.0 && RETICLE_DASH_FILL < 1.0);
-        assert!(RETICLE_RADIUS > 0.0);
+        const { assert!(RETICLE_DASH_COUNT > 0) };
+        const { assert!(RETICLE_DASH_FILL > 0.0 && RETICLE_DASH_FILL < 1.0) };
+        const { assert!(RETICLE_RADIUS > 0.0) };
     }
 
     /// Glow radius multiplier produces a ring larger than the keypoint.
     #[test]
     fn glow_radius_larger_than_kp() {
-        assert!(KP_DISPLAY_RADIUS * GLOW_RADIUS_MULT > KP_DISPLAY_RADIUS);
+        const { assert!(KP_DISPLAY_RADIUS * GLOW_RADIUS_MULT > KP_DISPLAY_RADIUS) };
     }
 
     /// UV half-extents for the magnifier are computed correctly.

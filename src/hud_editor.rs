@@ -120,6 +120,8 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
     if space {
         core.confirm_current();
+        let now = ctx.input(|i| i.time);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("hud_confirm_pulse"), now));
         ctx.request_repaint();
     }
     if left && core.current_idx > 0 {
@@ -324,14 +326,14 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                 );
 
                 // Classification badge
-                if cls_val.is_some() {
-                    if let Some((r, g, b)) = cls_val.color() {
-                        ui.label(
-                            RichText::new(format!("[{}]", cls_val.as_str()))
-                                .font(mono_font())
-                                .color(Color32::from_rgb(r, g, b)),
-                        );
-                    }
+                if cls_val.is_some()
+                    && let Some((r, g, b)) = cls_val.color()
+                {
+                    ui.label(
+                        RichText::new(format!("[{}]", cls_val.as_str()))
+                            .font(mono_font())
+                            .color(Color32::from_rgb(r, g, b)),
+                    );
                 }
 
                 ui.add_space(8.0);
@@ -693,14 +695,14 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             ui.add_space(4.0);
 
             // Active classification readout
-            if cls_val.is_some() {
-                if let Some((r, g, b)) = cls_val.color() {
-                    ui.label(
-                        RichText::new(format!("  > {}", cls_val.as_str()))
-                            .font(mono_font())
-                            .color(Color32::from_rgb(r, g, b)),
-                    );
-                }
+            if cls_val.is_some()
+                && let Some((r, g, b)) = cls_val.color()
+            {
+                ui.label(
+                    RichText::new(format!("  > {}", cls_val.as_str()))
+                        .font(mono_font())
+                        .color(Color32::from_rgb(r, g, b)),
+                );
             }
 
             ui.add_space(4.0);
@@ -762,7 +764,6 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
             draw_magnifier(
                 ui,
-                &core.canvas_state,
                 core.texture.as_ref(),
                 core.img_size,
                 core.annotations.get(current_idx),
@@ -792,6 +793,8 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         }
         Some("confirm") => {
             core.confirm_current();
+            let now = ctx.input(|i| i.time);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("hud_confirm_pulse"), now));
             ctx.request_repaint();
         }
         Some("save") => {
@@ -853,6 +856,8 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             let frame_idx = core.current_idx;
             let time = ctx.input(|i| i.time);
             let selected_kp_snap = core.canvas_state.selected_kp.clone();
+            let confirm_pulse_start: Option<f64> =
+                ctx.data(|d| d.get_temp(egui::Id::new("hud_confirm_pulse")));
 
             let ann = core.annotations.get_mut(frame_idx);
             let action = draw_hud_viewport(
@@ -866,6 +871,7 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                     frame_idx,
                     time,
                     selected_kp: &selected_kp_snap,
+                    confirm_pulse_start,
                 },
             );
 
@@ -877,10 +883,11 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
     // ── 11. Post-canvas baseline update ──────────────────────────────────────
     // Mirrors ui_classic::editor — must run AFTER CentralPanel to avoid borrow
     // conflicts with core.annotations.
-    if let Some(ann) = core.annotations.get(core.current_idx) {
-        if ann.classification == Classification::Natural && core.dirty {
-            core.update_baseline();
-        }
+    if let Some(ann) = core.annotations.get(core.current_idx)
+        && ann.classification == Classification::Natural
+        && core.dirty
+    {
+        core.update_baseline();
     }
 
     output
@@ -916,13 +923,13 @@ mod tests {
     /// SIDEBAR_W is within reasonable bounds.
     #[test]
     fn sidebar_width_reasonable() {
-        assert!(SIDEBAR_W >= 150.0 && SIDEBAR_W <= 400.0);
+        const { assert!(SIDEBAR_W >= 150.0 && SIDEBAR_W <= 400.0) };
     }
 
     /// Button heights are positive.
     #[test]
     fn btn_heights_positive() {
-        assert!(BTN_H > 0.0);
-        assert!(BIG_BTN_H > BTN_H);
+        const { assert!(BTN_H > 0.0) };
+        const { assert!(BIG_BTN_H > BTN_H) };
     }
 }
