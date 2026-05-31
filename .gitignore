@@ -2,6 +2,9 @@
 target/
 *.pdb
 
+# Claude Code local config + agent worktrees
+.claude/
+
 # Editor / IDE
 .idea/
 .vscode/

@@ -19,17 +19,19 @@ Legend: ⬜ pending · ⏳ in progress · ✅ done · ❌ blocked
 
 | Module | Owner agent | Worktree | Status | Notes |
 |--------|-------------|----------|--------|-------|
-| M1a editor_core | rust-expert | — | ⬜ | refactor app.rs → core |
-| M1b browser_core | rust-expert | — | ⬜ | refactor session_browser.rs → core |
-| M2a classic editor view | rust-expert | — | ⬜ | relocate verbatim |
-| M2b classic browser view | rust-expert | — | ⬜ | relocate verbatim |
-| M3 shell + toggle | architect-review + rust-expert | — | ⬜ | UiMode, dispatch, --ui |
-| M4 hud_theme + fonts | code-reviewer | — | ⬜ | tokens.css palette, Inter/JBMono, CJK fallback |
-| M5 hud_anim | performance-engineer | — | ⬜ | time-based helpers |
-| M6 hud_canvas | performance-engineer | — | ⬜ | overlay/glow/reticle/scanline/magnifier |
-| M7 hud_editor | rust-expert | — | ⬜ | full HUD editor layout |
-| M8 hud_browser | rust-expert | — | ⬜ | HUD browser layout |
-| M9 tests | test-automator | — | ⬜ | M1 behavior + M5 math |
+| M1a editor_core | rust-expert | wt (wave1) | ✅ | +26 behavior tests; integrated |
+| M1b browser_core | rust-expert | wt (wave1) | ✅ | +13 tests; integrated |
+| M4 hud_theme + fonts | code-reviewer | wt (wave1) | ✅ | tokens palette + Inter/JBMono + CJK fallback; integrated |
+| M5 hud_anim | performance-engineer | wt (wave1) | ✅ | +41 tests (cubic-bezier scanline); integrated |
+| M2a classic editor view | rust-expert | wave2 | ⏳ | relocate verbatim |
+| M2b classic browser view | rust-expert | wave2 | ⏳ | relocate verbatim |
+| M6 hud_canvas | performance-engineer | wave2 | ⏳ | overlay/glow/reticle/scanline/magnifier |
+| M7 hud_editor | rust-expert | wave2 | ⬜ | full HUD editor layout |
+| M8 hud_browser | rust-expert | wave2 | ⬜ | HUD browser layout |
+| M3 shell + toggle | architect-review + rust-expert | wave2 | ⬜ | UiMode, dispatch, --ui |
+| M9 tests | test-automator | wave2 | ⬜ | M1 behavior + M5 math (mostly done in M1a/M5) |
+
+Wave 1 integrated at: cores + theme + anim. Build green, 124 tests pass.
 
 ## Log
 
