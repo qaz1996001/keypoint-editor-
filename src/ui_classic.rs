@@ -3,15 +3,14 @@
 /// `editor` = verbatim relocation of `app.rs update()` logic onto `EditorCore`.
 /// `browser` = verbatim relocation of `session_browser.rs update()` logic onto `BrowserCore`.
 ///
-/// View-local state (canvas, texture, close-dialog flag) is stored in a
-/// `thread_local!` `RefCell` so it persists across frames without requiring extra
-/// fields on the Shell structs or additional trait impls on `CanvasState`.
-/// egui's event loop is single-threaded, so `RefCell` is safe here.
+/// View-shared state (canvas, texture, close-dialog flag) is read directly from
+/// `EditorCore` so that toggling between Classic and HUD preserves zoom/pan/
+/// selected-keypoint/loaded-frame state without reconstructing the core.
 use eframe::egui;
 use egui::Color32;
 
 use crate::browser_core::BrowserCore;
-use crate::canvas::{self, CanvasState};
+use crate::canvas;
 use crate::data::{Classification, KP_NAMES, Status};
 use crate::editor_core::EditorCore;
 use crate::shell::ViewOutput;
@@ -22,42 +21,14 @@ const CONTROLS_MIN_HEIGHT: f32 = 175.0;
 const BTN_H: f32 = 28.0;
 const BIG_BTN_H: f32 = 34.0;
 
-// ── Per-frame view-local state ────────────────────────────────────────────────
-
-/// Persistent view-local state for the classic editor view.
-///
-/// Lives in a `thread_local!` `RefCell`; never crosses thread boundaries.
-struct EditorViewState {
-    canvas_state: CanvasState,
-    texture: Option<egui::TextureHandle>,
-    img_size: Option<[f32; 2]>,
-    show_close_dialog: bool,
-}
-
-impl Default for EditorViewState {
-    fn default() -> Self {
-        Self {
-            canvas_state: CanvasState::default(),
-            texture: None,
-            img_size: None,
-            show_close_dialog: false,
-        }
-    }
-}
-
-thread_local! {
-    static EDITOR_STATE: std::cell::RefCell<EditorViewState> =
-        std::cell::RefCell::new(EditorViewState::default());
-}
-
 // ── editor ────────────────────────────────────────────────────────────────────
 
 /// Render the classic editor layout.
 ///
 /// Relocates `app.rs update()` (lines ~296–723) verbatim, operating on `core`
 /// instead of `self`.  Canvas state, texture handle, image size, and the
-/// close-dialog flag are stored in a `thread_local!` `RefCell`
-/// (`EDITOR_STATE`) so they persist across frames without extra Shell fields.
+/// close-dialog flag are read directly from `core` so that toggling between
+/// Classic and HUD preserves the full view state.
 ///
 /// Returns a `ViewOutput` with `toggle_requested = true` when the user
 /// presses the "HUD" toggle button in the top info bar.
@@ -67,11 +38,10 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
     // ── Close interception: warn if unsaved ──
     if ctx.input(|i| i.viewport().close_requested()) && core.dirty {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        EDITOR_STATE.with(|s| s.borrow_mut().show_close_dialog = true);
+        core.show_close_dialog = true;
     }
 
-    let show_close = EDITOR_STATE.with(|s| s.borrow().show_close_dialog);
-    if show_close {
+    if core.show_close_dialog {
         let mut close_action: Option<&str> = None;
         egui::Window::new("Unsaved Changes")
             .collapsible(false)
@@ -98,67 +68,25 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         match close_action {
             Some("save_close") => {
                 core.save();
-                EDITOR_STATE.with(|s| s.borrow_mut().show_close_dialog = false);
+                core.show_close_dialog = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Some("discard_close") => {
-                EDITOR_STATE.with(|s| s.borrow_mut().show_close_dialog = false);
+                core.show_close_dialog = false;
                 core.dirty = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Some("cancel") => {
-                EDITOR_STATE.with(|s| s.borrow_mut().show_close_dialog = false);
+                core.show_close_dialog = false;
             }
             _ => {}
         }
     }
 
-    // ── Image loading (view responsibility) ──
-    // `EditorCore` tracks whether the image needs (re)loading via
-    // `needs_image_load()` / `mark_image_loaded()`.  Actual texture creation
-    // lives here because it requires an `egui::Context`.
-    if core.needs_image_load() {
-        // Clear stale texture/size first
-        EDITOR_STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            st.texture = None;
-            st.img_size = None;
-        });
-
-        if !core.annotations.is_empty() {
-            let ann = &core.annotations[core.current_idx];
-            let img_path = crate::data::find_image_path(&core.session_dir, &ann.image_name);
-
-            let mut new_texture: Option<egui::TextureHandle> = None;
-            let mut new_img_size: Option<[f32; 2]> = None;
-
-            if let Some(path) = img_path {
-                if let Ok(img_data) = std::fs::read(&path) {
-                    if let Ok(img) = image::load_from_memory(&img_data) {
-                        let rgba = img.to_rgba8();
-                        let size = [rgba.width() as usize, rgba.height() as usize];
-                        let pixels = rgba.into_raw();
-                        let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-                        let texture = ctx.load_texture(
-                            format!("frame_{}", core.current_idx),
-                            color_image,
-                            egui::TextureOptions::LINEAR,
-                        );
-                        new_img_size = Some([size[0] as f32, size[1] as f32]);
-                        new_texture = Some(texture);
-                    }
-                }
-            }
-
-            EDITOR_STATE.with(|s| {
-                let mut st = s.borrow_mut();
-                st.texture = new_texture;
-                st.img_size = new_img_size;
-            });
-        }
-
-        core.mark_image_loaded();
-    }
+    // ── Image loading ──
+    // Delegates to `core.load_current_image`, which owns the texture upload and
+    // early-returns when `loaded_frame_idx == Some(current_idx)`.
+    core.load_current_image(ctx);
 
     // ── Keyboard shortcuts ──
     let space = ctx.input(|i| i.key_pressed(egui::Key::Space));
@@ -188,22 +116,17 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ctx.request_repaint();
     }
     if tab {
-        EDITOR_STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            st.canvas_state.select_next_kp();
-            let kp = st.canvas_state.selected_kp.clone();
-            st.canvas_state.start_placing(&kp);
-        });
-        let next_kp = EDITOR_STATE.with(|s| s.borrow().canvas_state.selected_kp.clone());
+        core.canvas_state.select_next_kp();
+        let kp = core.canvas_state.selected_kp.clone();
+        core.canvas_state.start_placing(&kp);
         core.status_message = Some((
-            format!("Click on image to reposition [{next_kp}]..."),
+            format!("Click on image to reposition [{kp}]..."),
             std::time::Instant::now(),
         ));
         ctx.request_repaint();
     }
     if delete {
-        let kp_name = EDITOR_STATE.with(|s| s.borrow().canvas_state.selected_kp.clone());
-        core.delete_selected_kp(&kp_name);
+        core.delete_selected_kp();
         ctx.request_repaint();
     }
     if ctrl_z {
@@ -234,7 +157,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ctx.request_repaint();
     }
     if home {
-        EDITOR_STATE.with(|s| s.borrow_mut().canvas_state.view_initialized = false);
+        core.canvas_state.view_initialized = false;
         ctx.request_repaint();
     }
 
@@ -352,7 +275,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         .get(core.current_idx)
         .map(|a| a.classification.clone())
         .unwrap_or_default();
-    let selected_kp = EDITOR_STATE.with(|s| s.borrow().canvas_state.selected_kp.clone());
+    let selected_kp = core.canvas_state.selected_kp.clone();
     let (checked_count, total_count) = core.progress_counts();
 
     // Deferred actions — set in panel closures, applied after all panels are shown
@@ -622,9 +545,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             ctx.request_repaint();
         }
         Some("reset_view") => {
-            EDITOR_STATE.with(|s| {
-                s.borrow_mut().canvas_state.view_initialized = false;
-            });
+            core.canvas_state.view_initialized = false;
             ctx.request_repaint();
         }
         _ => {}
@@ -638,11 +559,8 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ctx.request_repaint();
     }
     if let Some(name) = new_selected_kp {
-        EDITOR_STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            st.canvas_state.selected_kp = name.clone();
-            st.canvas_state.start_placing(&name);
-        });
+        core.canvas_state.selected_kp = name.clone();
+        core.canvas_state.start_placing(&name);
         core.status_message = Some((
             format!("Click on image to reposition [{name}]..."),
             std::time::Instant::now(),
@@ -666,26 +584,22 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
     // ── Central panel: canvas ──
     egui::CentralPanel::default().show(ctx, |ui| {
-        // Temporarily take view state out of the RefCell for the canvas call.
-        // The borrow must be released before the baseline update below.
-        let (texture_opt, img_size) = EDITOR_STATE.with(|s| {
-            let st = s.borrow();
-            (st.texture.clone(), st.img_size)
-        });
+        // Collect texture/img_size into locals before the mutable borrow of
+        // core.annotations — preserves the deferred-action borrow pattern.
+        // `TextureHandle` is cheaply cloneable (Arc-backed).
+        let texture_opt = core.texture.clone();
+        let img_size = core.img_size;
 
         let ann = core.annotations.get_mut(core.current_idx);
-        let action = EDITOR_STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            canvas::draw_canvas(
-                ui,
-                &mut st.canvas_state,
-                texture_opt.as_ref(),
-                img_size,
-                ann,
-                core.current_idx,
-                &mut core.undo_stack,
-            )
-        });
+        let action = canvas::draw_canvas(
+            ui,
+            &mut core.canvas_state,
+            texture_opt.as_ref(),
+            img_size,
+            ann,
+            core.current_idx,
+            &mut core.undo_stack,
+        );
 
         if action.kp_moved || action.command_pushed {
             core.dirty = true;

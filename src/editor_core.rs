@@ -1,20 +1,26 @@
-/// EditorCore — pure state+logic layer for the keypoint editor.
+/// EditorCore — state+logic layer for the keypoint editor.
 ///
 /// This module contains all editor business logic extracted from `EditorApp`,
 /// with no egui panel or layout code. It is intended to be driven by any UI
-/// layer (HUD, classic controls, tests) without any egui dependency.
+/// layer (HUD, classic controls, tests).
+///
+/// The view-shared fields (`canvas_state`, `texture`, `img_size`,
+/// `show_close_dialog`) live here so that toggling between Classic and HUD
+/// views preserves zoom/pan/selected-keypoint/loaded-frame state without
+/// reconstructing `EditorCore`.
 ///
 /// # Design notes
 /// - All methods that mutate state return `()` and set `self.dirty` as a side-effect.
 /// - Status messages are stored as `Option<(String, std::time::Instant)>` and expire
 ///   after `STATUS_MESSAGE_TTL_SECS` seconds (queried via `active_status_message`).
-/// - Image loading is intentionally *not* part of `EditorCore`; the UI layer handles
-///   textures. `EditorCore` only tracks `current_idx` and the annotation data.
+/// - `load_current_image` owns the texture load; it requires an `egui::Context`
+///   because texture upload is a GPU/egui operation.
+use eframe::egui;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::angles;
-use crate::canvas::apply_kp_position;
+use crate::canvas::{CanvasState, apply_kp_position};
 use crate::data::{Classification, FrameAnnotation, Status};
 use crate::undo::{MoveKeypointCommand, UndoStack};
 use crate::{csv_io, data};
@@ -35,10 +41,22 @@ pub struct EditorCore {
     pub current_idx: usize,
     pub dirty: bool,
 
+    /// View-shared canvas state (zoom, pan, selected keypoint, placement mode).
+    /// Owned here so Classic↔HUD toggle preserves the full view state.
+    pub canvas_state: CanvasState,
+
     pub undo_stack: UndoStack,
 
-    /// Index of the frame whose image was last loaded (used by the UI layer to
-    /// decide when to reload the texture).
+    /// Current frame's GPU texture handle. `None` when not yet loaded or after
+    /// a frame change (reload triggered by `load_current_image`).
+    pub texture: Option<egui::TextureHandle>,
+
+    /// Pixel dimensions `[width, height]` of the loaded image.
+    pub img_size: Option<[f32; 2]>,
+
+    /// Index of the frame whose texture is currently uploaded to the GPU.
+    /// `None` means no frame has been loaded yet or the index was cleared after
+    /// a navigation event (triggers a reload on the next `load_current_image` call).
     pub loaded_frame_idx: Option<usize>,
 
     // Baseline CVA / HTA — mean of frames classified as Natural.
@@ -47,6 +65,10 @@ pub struct EditorCore {
 
     /// Temporary status message (text, creation time).
     pub status_message: Option<(String, Instant)>,
+
+    /// Whether the "unsaved changes" close-confirmation dialog is visible.
+    /// State lives here so the HUD and Classic views share the same flag.
+    pub show_close_dialog: bool,
 }
 
 impl EditorCore {
@@ -63,11 +85,15 @@ impl EditorCore {
             annotations,
             current_idx: 0,
             dirty: false,
+            canvas_state: CanvasState::default(),
             undo_stack: UndoStack::new(),
+            texture: None,
+            img_size: None,
             loaded_frame_idx: None,
             baseline_cva,
             baseline_hta,
             status_message: None,
+            show_close_dialog: false,
         }
     }
 
@@ -118,18 +144,63 @@ impl EditorCore {
         }
     }
 
-    // ── Image loading signal ──────────────────────────────────────────────────
+    // ── Image loading ─────────────────────────────────────────────────────────
 
-    /// Signal that the UI has finished loading the image for `current_idx`.
+    /// Load (or reload) the texture for `current_idx` into `self.texture`.
     ///
-    /// The UI should call this after it has successfully uploaded the texture so
-    /// that subsequent calls to `needs_image_load()` return `false` for the same
-    /// frame.
+    /// Early-returns if `loaded_frame_idx == Some(current_idx)` (already up to
+    /// date) or if there are no annotations.  On success sets `self.texture`,
+    /// `self.img_size`, and `self.loaded_frame_idx`.  On any I/O or decode
+    /// failure the texture fields are left as `None`.
+    ///
+    /// Mirrors `EditorApp::load_current_image` from `app.rs` verbatim.
+    pub fn load_current_image(&mut self, ctx: &egui::Context) {
+        if self.annotations.is_empty() {
+            return;
+        }
+        if self.loaded_frame_idx == Some(self.current_idx) {
+            return; // Already loaded
+        }
+
+        let ann = &self.annotations[self.current_idx];
+        let img_path = data::find_image_path(&self.session_dir, &ann.image_name);
+
+        self.texture = None;
+        self.img_size = None;
+
+        if let Some(path) = img_path {
+            if let Ok(img_data) = std::fs::read(&path) {
+                if let Ok(img) = image::load_from_memory(&img_data) {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let pixels = rgba.into_raw();
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
+                    let texture = ctx.load_texture(
+                        format!("frame_{}", self.current_idx),
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.img_size = Some([size[0] as f32, size[1] as f32]);
+                    self.texture = Some(texture);
+                }
+            }
+        }
+
+        self.loaded_frame_idx = Some(self.current_idx);
+    }
+
+    /// Signal that the image for `current_idx` has been loaded.
+    ///
+    /// Thin helper kept for backward compatibility.  Prefer calling
+    /// `load_current_image` directly; this is equivalent to setting
+    /// `loaded_frame_idx` without uploading a texture.
     pub fn mark_image_loaded(&mut self) {
         self.loaded_frame_idx = Some(self.current_idx);
     }
 
     /// Return `true` if the UI should (re)load the image for `current_idx`.
+    ///
+    /// Thin helper kept for backward compatibility.
     pub fn needs_image_load(&self) -> bool {
         if self.annotations.is_empty() {
             return false;
@@ -191,26 +262,31 @@ impl EditorCore {
         }
     }
 
-    /// Delete (set to None) the keypoint identified by `kp_name` in the current frame.
+    /// Delete (set to None) the currently selected keypoint in the current frame.
     ///
-    /// The deletion is recorded on the undo stack. The frame status is set to Corrected.
-    /// Does nothing if the keypoint is already invisible / missing.
-    pub fn delete_selected_kp(&mut self, kp_name: &str) {
+    /// Reads `self.canvas_state.selected_kp` to determine which keypoint to
+    /// delete.  The deletion is recorded on the undo stack. The frame status is
+    /// set to Corrected.  Does nothing if the keypoint is already invisible /
+    /// missing.
+    ///
+    /// Mirrors `EditorApp::delete_selected_kp` from `app.rs` verbatim.
+    pub fn delete_selected_kp(&mut self) {
+        let kp_name = self.canvas_state.selected_kp.clone();
         if let Some(ann) = self.annotations.get(self.current_idx) {
-            if let Some(kp) = ann.keypoint(kp_name) {
+            if let Some(kp) = ann.keypoint(&kp_name) {
                 if kp.visible && kp.x.is_some() {
                     let old_x = kp.x;
                     let old_y = kp.y;
                     self.undo_stack.push(MoveKeypointCommand {
                         frame_idx: self.current_idx,
-                        kp_name: kp_name.to_string(),
+                        kp_name: kp_name.clone(),
                         old_x,
                         old_y,
                         new_x: None,
                         new_y: None,
                     });
                     let ann = &mut self.annotations[self.current_idx];
-                    apply_kp_position(ann, kp_name, None, None);
+                    apply_kp_position(ann, &kp_name, None, None);
                     ann.status = Status::Corrected;
                     self.dirty = true;
                 }
@@ -480,11 +556,15 @@ mod tests {
             annotations: anns,
             current_idx: 0,
             dirty: false,
+            canvas_state: crate::canvas::CanvasState::default(),
             undo_stack: UndoStack::new(),
+            texture: None,
+            img_size: None,
             loaded_frame_idx: None,
             baseline_cva: b_cva,
             baseline_hta: b_hta,
             status_message: None,
+            show_close_dialog: false,
         };
         data::recompute_all_deltas(&mut core.annotations, b_cva, b_hta);
         core
@@ -788,11 +868,15 @@ mod tests {
             annotations: anns,
             current_idx: 0,
             dirty: false,
+            canvas_state: crate::canvas::CanvasState::default(),
             undo_stack: UndoStack::new(),
+            texture: None,
+            img_size: None,
             loaded_frame_idx: None,
             baseline_cva: b_cva,
             baseline_hta: b_hta,
             status_message: None,
+            show_close_dialog: false,
         };
         data::recompute_all_deltas(&mut core.annotations, b_cva, b_hta);
         core
@@ -1125,7 +1209,9 @@ mod tests {
         let mut core = make_core(vec![ann]);
 
         assert!(core.annotations[0].ear.visible);
-        core.delete_selected_kp("ear");
+        // Set selected_kp before calling the parameterless version
+        core.canvas_state.selected_kp = "ear".to_string();
+        core.delete_selected_kp();
 
         assert!(
             !core.annotations[0].ear.visible,
@@ -1144,7 +1230,9 @@ mod tests {
         let anns = vec![make_ann_no_cva("f1.jpg", Status::Unchecked)];
         let mut core = make_core(anns);
 
-        core.delete_selected_kp("c7"); // c7 already missing
+        // Set selected_kp before calling the parameterless version
+        core.canvas_state.selected_kp = "c7".to_string();
+        core.delete_selected_kp(); // c7 already missing
         assert!(!core.dirty, "delete of missing kp must not mark dirty");
     }
 
