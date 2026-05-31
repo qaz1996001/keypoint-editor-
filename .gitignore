@@ -1,1 +1,18 @@
+# Rust build artifacts
 target/
+*.pdb
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS cruft
+Thumbs.db
+.DS_Store
+
+# Merge / backup leftovers
+*.orig
+*.bak
+
