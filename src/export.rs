@@ -2,7 +2,7 @@
 ///
 /// Outputs: images/{train,val}/, labels/{train,val}/, data.yaml, manifest.json
 /// Format matches convert_to_yolo_pose.py output exactly.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -134,6 +134,21 @@ pub fn export_yolo_pose(
     let n_val = std::cmp::max(1, all_samples.len() / 5);
     let (val_samples, train_samples) = all_samples.split_at(n_val);
 
+    // Per-session image-dimension cache: every frame in a session shares the same
+    // resolution, so read each session's dimensions ONCE (single-threaded here)
+    // instead of opening every image's header in `process_sample`. Built before the
+    // parallel region and read immutably there (shared &, no lock needed).
+    let mut dim_cache: HashMap<PathBuf, (u32, u32)> = HashMap::new();
+    for sample in all_samples.iter() {
+        if let Some(parent) = sample.img_path.parent()
+            && !dim_cache.contains_key(parent)
+            && let Ok(dims) = read_image_dimensions(&sample.img_path)
+        {
+            dim_cache.insert(parent.to_path_buf(), dims);
+        }
+    }
+    let dim_cache = dim_cache; // immutable for the parallel region
+
     // Create directories
     for split in &["train", "val"] {
         fs::create_dir_all(output_dir.join("images").join(split))
@@ -153,7 +168,7 @@ pub fn export_yolo_pose(
 
     for (split_name, samples) in [("train", train_samples), ("val", val_samples)] {
         samples.par_iter().for_each(|sample| {
-            match process_sample(sample, output_dir, split_name, copy_mode) {
+            match process_sample(sample, output_dir, split_name, copy_mode, &dim_cache) {
                 Ok(()) => {}
                 Err(_) => {
                     skipped.fetch_add(1, Ordering::Relaxed);
@@ -247,9 +262,14 @@ fn process_sample(
     output_dir: &Path,
     split_name: &str,
     copy_mode: CopyMode,
+    dim_cache: &HashMap<PathBuf, (u32, u32)>,
 ) -> Result<(), String> {
-    // Read image to get dimensions
-    let (img_w, img_h) = read_image_dimensions(&sample.img_path)?;
+    // Image dimensions: reuse the per-session cache (all frames share resolution);
+    // fall back to a direct header read on a cache miss.
+    let (img_w, img_h) = match sample.img_path.parent().and_then(|p| dim_cache.get(p)) {
+        Some(&dims) => dims,
+        None => read_image_dimensions(&sample.img_path)?,
+    };
     let img_w = img_w as f64;
     let img_h = img_h as f64;
 

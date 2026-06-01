@@ -89,33 +89,51 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
     core.load_current_image(ctx);
 
     // ── Keyboard shortcuts ──
-    let space = ctx.input(|i| i.key_pressed(egui::Key::Space));
-    let left = ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft));
-    let right = ctx.input(|i| i.key_pressed(egui::Key::ArrowRight));
-    let tab = ctx.input(|i| i.key_pressed(egui::Key::Tab));
-    let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete));
-    let home = ctx.input(|i| i.key_pressed(egui::Key::Home));
-    let ctrl_z = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z));
-    let ctrl_y = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y));
-    let ctrl_s = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S));
-    let key_1 = ctx.input(|i| i.key_pressed(egui::Key::Num1));
-    let key_2 = ctx.input(|i| i.key_pressed(egui::Key::Num2));
-    let key_3 = ctx.input(|i| i.key_pressed(egui::Key::Num3));
-    let key_0 = ctx.input(|i| i.key_pressed(egui::Key::Num0));
+    // Single ctx.input lock per frame acquires all key/modifier state at once.
+    struct Keys {
+        space: bool,
+        left: bool,
+        right: bool,
+        tab: bool,
+        delete: bool,
+        home: bool,
+        ctrl_z: bool,
+        ctrl_y: bool,
+        ctrl_s: bool,
+        key_1: bool,
+        key_2: bool,
+        key_3: bool,
+        key_0: bool,
+    }
+    let k = ctx.input(|i| Keys {
+        space: i.key_pressed(egui::Key::Space),
+        left: i.key_pressed(egui::Key::ArrowLeft),
+        right: i.key_pressed(egui::Key::ArrowRight),
+        tab: i.key_pressed(egui::Key::Tab),
+        delete: i.key_pressed(egui::Key::Delete),
+        home: i.key_pressed(egui::Key::Home),
+        ctrl_z: i.modifiers.ctrl && i.key_pressed(egui::Key::Z),
+        ctrl_y: i.modifiers.ctrl && i.key_pressed(egui::Key::Y),
+        ctrl_s: i.modifiers.ctrl && i.key_pressed(egui::Key::S),
+        key_1: i.key_pressed(egui::Key::Num1),
+        key_2: i.key_pressed(egui::Key::Num2),
+        key_3: i.key_pressed(egui::Key::Num3),
+        key_0: i.key_pressed(egui::Key::Num0),
+    });
 
-    if space {
+    if k.space {
         core.confirm_current();
         ctx.request_repaint();
     }
-    if left && core.current_idx > 0 {
+    if k.left && core.current_idx > 0 {
         core.goto_frame(core.current_idx - 1);
         ctx.request_repaint();
     }
-    if right {
+    if k.right {
         core.goto_frame(core.current_idx + 1);
         ctx.request_repaint();
     }
-    if tab {
+    if k.tab {
         core.canvas_state.select_next_kp();
         let kp = core.canvas_state.selected_kp.clone();
         core.canvas_state.start_placing(&kp);
@@ -125,38 +143,38 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ));
         ctx.request_repaint();
     }
-    if delete {
+    if k.delete {
         core.delete_selected_kp();
         ctx.request_repaint();
     }
-    if ctrl_z {
+    if k.ctrl_z {
         core.do_undo();
         ctx.request_repaint();
     }
-    if ctrl_y {
+    if k.ctrl_y {
         core.do_redo();
         ctx.request_repaint();
     }
-    if ctrl_s {
+    if k.ctrl_s {
         core.save();
     }
-    if key_1 {
+    if k.key_1 {
         core.set_classification(Classification::Natural);
         ctx.request_repaint();
     }
-    if key_2 {
+    if k.key_2 {
         core.set_classification(Classification::Flexion);
         ctx.request_repaint();
     }
-    if key_3 {
+    if k.key_3 {
         core.set_classification(Classification::Extension);
         ctx.request_repaint();
     }
-    if key_0 {
+    if k.key_0 {
         core.set_classification(Classification::None);
         ctx.request_repaint();
     }
-    if home {
+    if k.home {
         core.canvas_state.user_adjusted = false;
         ctx.request_repaint();
     }
@@ -582,6 +600,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             ann.recompute_angles();
             core.dirty = true;
         }
+        core.recompute_counts();
         ctx.request_repaint();
     }
 
@@ -606,6 +625,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
         if action.kp_moved || action.command_pushed {
             core.dirty = true;
+            core.recompute_counts();
         }
     });
 

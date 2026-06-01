@@ -69,6 +69,16 @@ pub struct EditorCore {
     /// Whether the "unsaved changes" close-confirmation dialog is visible.
     /// State lives here so the HUD and Classic views share the same flag.
     pub show_close_dialog: bool,
+
+    /// Cached count of frames whose status is `Confirmed` or `Corrected`.
+    /// Updated by `recompute_counts()` after every mutation that can change
+    /// status or classification.  O(1) access via `progress_counts()` /
+    /// `unchecked_count()`.
+    cached_checked: usize,
+
+    /// Cached count of frames whose classification is `Natural`.
+    /// Updated by `recompute_counts()`.  O(1) access via `natural_count()`.
+    cached_natural: usize,
 }
 
 impl EditorCore {
@@ -80,7 +90,7 @@ impl EditorCore {
         let mut annotations = data::load_session(&session_dir).unwrap_or_default();
         let (baseline_cva, baseline_hta) = data::compute_baseline(&annotations);
         data::recompute_all_deltas(&mut annotations, baseline_cva, baseline_hta);
-        Self {
+        let mut core = Self {
             session_dir,
             annotations,
             current_idx: 0,
@@ -94,7 +104,11 @@ impl EditorCore {
             baseline_hta,
             status_message: None,
             show_close_dialog: false,
-        }
+            cached_checked: 0,
+            cached_natural: 0,
+        };
+        core.recompute_counts();
+        core
     }
 
     // ── Navigation ────────────────────────────────────────────────────────────
@@ -221,6 +235,7 @@ impl EditorCore {
         if self.current_idx + 1 < self.annotations.len() {
             self.goto_frame(self.current_idx + 1);
         }
+        self.recompute_counts();
     }
 
     /// Save the session to disk (CSV). Sets `dirty = false` on success and posts a
@@ -244,6 +259,7 @@ impl EditorCore {
                 self.dirty = true;
             }
         }
+        self.recompute_counts();
     }
 
     /// Apply the next redo command (restore new keypoint position).
@@ -256,6 +272,7 @@ impl EditorCore {
                 self.dirty = true;
             }
         }
+        self.recompute_counts();
     }
 
     /// Delete (set to None) the currently selected keypoint in the current frame.
@@ -288,6 +305,7 @@ impl EditorCore {
             ann.status = Status::Corrected;
             self.dirty = true;
         }
+        self.recompute_counts();
     }
 
     /// Recompute the baseline CVA / HTA from all Natural-classified frames and
@@ -343,6 +361,7 @@ impl EditorCore {
             _ => format!("Classified as [{}]", cls.as_str()),
         };
         self.status_message = Some((msg, Instant::now()));
+        self.recompute_counts();
     }
 
     /// Auto-classify all non-Natural frames based on their delta-CVA relative to
@@ -410,11 +429,10 @@ impl EditorCore {
         self.update_baseline();
         self.dirty = true;
         self.status_message = Some((
-            format!(
-                "Auto-classified {classified} frames (threshold: 5 deg, facing: {facing_str})"
-            ),
+            format!("Auto-classified {classified} frames (threshold: 5 deg, facing: {facing_str})"),
             Instant::now(),
         ));
+        self.recompute_counts();
     }
 
     /// Detect facing direction from the majority of frames.
@@ -461,30 +479,46 @@ impl EditorCore {
         }
     }
 
+    /// Scan all annotations once and update `cached_checked` and
+    /// `cached_natural`.  Must be called at the end of every `EditorCore`
+    /// method — and at every external mutation point in the UI views — that
+    /// can change a frame's `status` or `classification`.
+    pub fn recompute_counts(&mut self) {
+        let mut checked = 0usize;
+        let mut natural = 0usize;
+        for ann in &self.annotations {
+            if ann.status.is_checked() {
+                checked += 1;
+            }
+            if ann.classification == Classification::Natural {
+                natural += 1;
+            }
+        }
+        self.cached_checked = checked;
+        self.cached_natural = natural;
+    }
+
     /// Return the number of frames classified as `Classification::Natural`.
+    ///
+    /// O(1) — reads the cached counter kept current by `recompute_counts()`.
     pub fn natural_count(&self) -> usize {
-        self.annotations
-            .iter()
-            .filter(|a| a.classification == Classification::Natural)
-            .count()
+        self.cached_natural
     }
 
     /// Return `(checked_count, total_count)` for the progress bar.
     ///
     /// A frame is "checked" if its status is `Confirmed` or `Corrected`.
+    /// O(1) — `checked_count` reads the cached counter; `total_count` is
+    /// `annotations.len()`.
     pub fn progress_counts(&self) -> (usize, usize) {
-        let checked = self
-            .annotations
-            .iter()
-            .filter(|a| a.status.is_checked())
-            .count();
-        (checked, self.annotations.len())
+        (self.cached_checked, self.annotations.len())
     }
 
     /// Return the number of frames that are still unchecked.
+    ///
+    /// O(1) — derived from the cached counter.
     pub fn unchecked_count(&self) -> usize {
-        let (checked, total) = self.progress_counts();
-        total - checked
+        self.annotations.len() - self.cached_checked
     }
 
     /// Return the active status message text if it is still within the TTL window,
@@ -601,8 +635,11 @@ mod tests {
             baseline_hta: b_hta,
             status_message: None,
             show_close_dialog: false,
+            cached_checked: 0,
+            cached_natural: 0,
         };
         data::recompute_all_deltas(&mut core.annotations, b_cva, b_hta);
+        core.recompute_counts();
         core
     }
 
@@ -913,8 +950,11 @@ mod tests {
             baseline_hta: b_hta,
             status_message: None,
             show_close_dialog: false,
+            cached_checked: 0,
+            cached_natural: 0,
         };
         data::recompute_all_deltas(&mut core.annotations, b_cva, b_hta);
+        core.recompute_counts();
         core
     }
 
@@ -1301,5 +1341,78 @@ mod tests {
             core.needs_image_load(),
             "after goto_frame, image needs reloading"
         );
+    }
+
+    // ── recompute_counts cache correctness ────────────────────────────────────
+
+    /// Directly toggle a frame's status via raw field access (simulating a
+    /// canvas mutation that bypasses EditorCore methods) and verify that
+    /// `recompute_counts()` brings the cache back in sync.
+    #[test]
+    fn recompute_counts_reflects_external_status_change() {
+        let anns = vec![
+            make_ann_with_cva(
+                "f1.jpg",
+                (100.0, 100.0),
+                (80.0, 200.0),
+                Status::Unchecked,
+                Classification::None,
+            ),
+            make_ann_with_cva(
+                "f2.jpg",
+                (100.0, 100.0),
+                (80.0, 200.0),
+                Status::Unchecked,
+                Classification::None,
+            ),
+        ];
+        let mut core = make_core(anns);
+
+        // Baseline: both unchecked
+        let (checked, total) = core.progress_counts();
+        assert_eq!(checked, 0);
+        assert_eq!(total, 2);
+        assert_eq!(core.unchecked_count(), 2);
+
+        // Simulate a canvas mutation: directly set status to Corrected
+        core.annotations[0].status = Status::Corrected;
+
+        // Cache is stale — call recompute_counts to refresh
+        core.recompute_counts();
+
+        let (checked, total) = core.progress_counts();
+        assert_eq!(checked, 1, "one frame is now Corrected (checked)");
+        assert_eq!(total, 2);
+        assert_eq!(core.unchecked_count(), 1);
+    }
+
+    /// Verify natural_count cache is updated by recompute_counts.
+    #[test]
+    fn recompute_counts_reflects_classification_change() {
+        let anns = vec![
+            make_ann_with_cva(
+                "f1.jpg",
+                (100.0, 100.0),
+                (80.0, 200.0),
+                Status::Unchecked,
+                Classification::None,
+            ),
+            make_ann_with_cva(
+                "f2.jpg",
+                (100.0, 100.0),
+                (80.0, 200.0),
+                Status::Unchecked,
+                Classification::None,
+            ),
+        ];
+        let mut core = make_core(anns);
+        assert_eq!(core.natural_count(), 0);
+
+        // Simulate external classification change
+        core.annotations[0].classification = Classification::Natural;
+        core.annotations[1].classification = Classification::Natural;
+
+        core.recompute_counts();
+        assert_eq!(core.natural_count(), 2, "both frames are now Natural");
     }
 }
