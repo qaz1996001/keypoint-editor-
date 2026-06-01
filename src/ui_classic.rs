@@ -349,7 +349,9 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                 let ui = &mut cols[1];
 
                 // Row 1: Prev / Next | Confirm (big green) / Save (blue)
-                ui.horizontal(|ui| {
+                // Wrapped so the trailing buttons (Undo/Redo/Reset) flow to a second line
+                // instead of being clipped when the right column is narrow.
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_sized([70.0, BTN_H], egui::Button::new("< Prev"))
                         .clicked()
@@ -402,7 +404,8 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
                 // Row 2: Classification buttons — filled with distinct colors
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
+                // Wrapped so the Clear/Auto buttons can't be clipped in a narrow column.
+                ui.horizontal_wrapped(|ui| {
                     let cls_buttons: &[(&str, Classification, Color32)] = &[
                         (
                             "1: Natural",
