@@ -47,13 +47,13 @@ use crate::editor_core::EditorCore;
 const UI_SCALE: f32 = 1.35;
 
 /// Default editor window size [width, height] in logical pixels.
-const EDITOR_WINDOW_SIZE: [f32; 2] = [1280.0, 860.0];
+const EDITOR_WINDOW_SIZE: [f32; 2] = [1024.0, 860.0];
 
 /// Default session browser window size [width, height] in logical pixels.
-const BROWSER_WINDOW_SIZE: [f32; 2] = [1280.0, 860.0];
+const BROWSER_WINDOW_SIZE: [f32; 2] = [1024.0, 860.0];
 
 /// Minimum window size enforced on both editor and browser viewports.
-const MIN_WINDOW_SIZE: [f32; 2] = [1200.0, 800.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [1024.0, 800.0];
 
 // ── UiMode ───────────────────────────────────────────────────────────────────
 
