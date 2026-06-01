@@ -60,6 +60,11 @@ pub struct CanvasState {
     pub offset: Vec2,
     /// Whether view has been initialized (fit-to-widget on first load)
     pub view_initialized: bool,
+    /// Whether the user has manually adjusted the view (zoom or pan).
+    /// While `false`, every frame re-fits the image so the view tracks the
+    /// final panel layout.  Set to `true` on the first scroll-zoom or pan;
+    /// reset to `false` by `reset_view` (Home key).
+    pub user_adjusted: bool,
 
     /// Currently selected keypoint name
     pub selected_kp: String,
@@ -83,6 +88,7 @@ impl Default for CanvasState {
             scale: 1.0,
             offset: Vec2::ZERO,
             view_initialized: false,
+            user_adjusted: false,
             selected_kp: "eye".to_string(),
             dragging_kp: None,
             drag_start: None,
@@ -122,9 +128,11 @@ impl CanvasState {
         );
     }
 
-    /// Reset view to fit-to-widget.
+    /// Reset view to fit-to-widget and clear the user-adjusted flag so
+    /// subsequent frames continue auto-fitting until the user interacts again.
     pub fn reset_view(&mut self, img_w: f32, img_h: f32, rect: Rect) {
         self.fit_to_rect(img_w, img_h, rect);
+        self.user_adjusted = false;
     }
 
     /// Cycle to next keypoint.
@@ -192,8 +200,12 @@ pub fn draw_canvas(
 
     let [img_w, img_h] = img_size.unwrap_or([tex.size()[0] as f32, tex.size()[1] as f32]);
 
-    // Initialize view on first load
-    if !state.view_initialized {
+    // Auto-fit every frame until the user manually adjusts the view (zoom or
+    // pan).  This ensures the image is centred correctly even when HUD panels
+    // are still settling on their first frames.  Once the user has interacted,
+    // `user_adjusted` is `true` and we stop touching scale/offset.
+    // The legacy `view_initialized` flag is kept for callers that still reference it.
+    if !state.user_adjusted {
         state.fit_to_rect(img_w, img_h, rect);
         state.view_initialized = true;
     }
@@ -221,6 +233,7 @@ pub fn draw_canvas(
         state.scale = (state.scale * factor).clamp(0.1, 20.0);
         state.offset.x = pointer.x - img_x as f32 * state.scale;
         state.offset.y = pointer.y - img_y as f32 * state.scale;
+        state.user_adjusted = true;
         ui.ctx().request_repaint();
     }
 
@@ -314,6 +327,7 @@ pub fn draw_canvas(
         state.panning = true;
         state.pan_start = pos;
         state.pan_offset_start = state.offset;
+        state.user_adjusted = true;
     }
 
     if state.panning {

@@ -203,39 +203,10 @@ pub fn draw_hud_viewport(
     );
     draw_corner_brackets(&painter, rect, bracket_color);
 
-    // ── 6. Scanline ───────────────────────────────────────────────────────────
-    draw_scanline(&painter, rect, params.time);
-
-    // ── 7. Vignette ───────────────────────────────────────────────────────────
+    // ── 6. Vignette ───────────────────────────────────────────────────────────
     draw_vignette(&painter, rect);
 
-    // ── 8. REC/LIVE badge ─────────────────────────────────────────────────────
-    let badge_alpha = hud_anim::blink_alpha(params.time);
-    let badge_color = Color32::from_rgba_unmultiplied(
-        C_ERROR.r(),
-        C_ERROR.g(),
-        C_ERROR.b(),
-        (badge_alpha * 255.0) as u8,
-    );
-    let dot_pos = rect.min + Vec2::new(BRACKET_INSET + BADGE_DOT_R + 2.0, 28.0);
-    painter.circle_filled(dot_pos, BADGE_DOT_R, badge_color);
-
-    // "LIVE" text next to the dot
-    let live_color = Color32::from_rgba_unmultiplied(
-        C_ON_SURFACE_VARIANT.r(),
-        C_ON_SURFACE_VARIANT.g(),
-        C_ON_SURFACE_VARIANT.b(),
-        (badge_alpha * 255.0) as u8,
-    );
-    painter.text(
-        dot_pos + Vec2::new(BADGE_DOT_R + 3.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        "LIVE",
-        label_xs_mono(),
-        live_color,
-    );
-
-    // ── 9. Confirm-flash ring (`@keyframes flash`) ────────────────────────────
+    // ── 7. Confirm-flash ring (`@keyframes flash`) ────────────────────────────
     //
     // When a frame is confirmed (Space / Confirm button), `hud_editor::show`
     // stores the start time in egui temp data under `"hud_confirm_pulse"`.

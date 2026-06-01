@@ -370,8 +370,8 @@ impl eframe::App for EditorApp {
         if key_0 { self.set_classification(Classification::None); ctx.request_repaint(); }
         if home {
             if self.img_size.is_some() {
-                // Reset view on next draw
-                self.canvas_state.view_initialized = false;
+                // Reset view: clear user_adjusted so auto-fit resumes every frame
+                self.canvas_state.user_adjusted = false;
             }
             ctx.request_repaint();
         }
@@ -661,7 +661,7 @@ impl eframe::App for EditorApp {
             Some("save") => { self.save(); }
             Some("undo") => { self.do_undo(); ctx.request_repaint(); }
             Some("redo") => { self.do_redo(); ctx.request_repaint(); }
-            Some("reset_view") => { self.canvas_state.view_initialized = false; ctx.request_repaint(); }
+            Some("reset_view") => { self.canvas_state.user_adjusted = false; ctx.request_repaint(); }
             _ => {}
         }
         if let Some(cls) = cls_action {

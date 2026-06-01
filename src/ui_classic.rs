@@ -157,7 +157,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ctx.request_repaint();
     }
     if home {
-        core.canvas_state.view_initialized = false;
+        core.canvas_state.user_adjusted = false;
         ctx.request_repaint();
     }
 
@@ -545,7 +545,7 @@ pub fn editor(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             ctx.request_repaint();
         }
         Some("reset_view") => {
-            core.canvas_state.view_initialized = false;
+            core.canvas_state.user_adjusted = false;
             ctx.request_repaint();
         }
         _ => {}

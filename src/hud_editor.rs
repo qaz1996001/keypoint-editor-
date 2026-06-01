@@ -36,9 +36,9 @@ use crate::data::{Classification, KP_NAMES, Status};
 use crate::editor_core::EditorCore;
 use crate::hud_canvas::{HudViewportParams, draw_hud_viewport, draw_magnifier};
 use crate::hud_theme::{
-    C_ON_SURFACE, C_ON_SURFACE_VARIANT, C_OUTLINE_VARIANT, C_PRIMARY, C_PRIMARY_CONTAINER,
-    C_SECONDARY, C_SURFACE_BRIGHT, C_SURFACE_CONTAINER, C_SURFACE_CONTAINER_HIGH,
-    C_SURFACE_CONTAINER_HIGHEST, C_WARN, body_font, mono_font,
+    C_ON_SURFACE, C_ON_SURFACE_VARIANT, C_PRIMARY, C_PRIMARY_CONTAINER, C_SECONDARY,
+    C_SURFACE_BRIGHT, C_SURFACE_CONTAINER, C_SURFACE_CONTAINER_HIGH, C_SURFACE_CONTAINER_HIGHEST,
+    C_WARN, body_font, mono_font,
 };
 use crate::shell::ViewOutput;
 
@@ -174,7 +174,7 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         ctx.request_repaint();
     }
     if home {
-        core.canvas_state.view_initialized = false;
+        core.canvas_state.user_adjusted = false;
         ctx.request_repaint();
     }
 
@@ -265,40 +265,6 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                         .strong(),
                 );
                 ui.add_space(8.0);
-
-                // Nav chips — ANALYSIS is always "active" (we are in the editor)
-                let nav_chips: &[(&str, bool)] = &[
-                    ("CALIBRATION", false),
-                    ("ANALYSIS", true),
-                    ("HISTORY", false),
-                    ("REPORTS", false),
-                ];
-                for (label, active) in nav_chips {
-                    let color = if *active {
-                        C_PRIMARY
-                    } else {
-                        C_ON_SURFACE_VARIANT
-                    };
-                    let bg = if *active {
-                        C_SURFACE_BRIGHT
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let btn = egui::Button::new(
-                        RichText::new(*label)
-                            .font(body_font())
-                            .color(color)
-                            .size(11.0),
-                    )
-                    .fill(bg)
-                    .stroke(egui::Stroke::new(
-                        if *active { 1.0 } else { 0.0 },
-                        C_OUTLINE_VARIANT,
-                    ));
-                    ui.add(btn);
-                }
-
-                ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(8.0);
 
@@ -338,28 +304,29 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
                 ui.add_space(8.0);
 
-                // Baseline info
-                if n_natural > 0 {
+                // Baseline info — capped at 180 px so it never runs into the right group.
+                let baseline_text = if n_natural > 0 {
                     if let Some(bc) = baseline_cva {
-                        ui.label(
-                            RichText::new(format!("Baseline: {n_natural}f CVA={bc:.1}"))
-                                .font(body_font())
-                                .color(C_PRIMARY),
-                        );
+                        format!("Baseline: {n_natural}f CVA={bc:.1}")
                     } else {
-                        ui.label(
-                            RichText::new(format!("Baseline: {n_natural} frames"))
-                                .font(body_font())
-                                .color(C_PRIMARY),
-                        );
+                        format!("Baseline: {n_natural} frames")
                     }
                 } else {
-                    ui.label(
-                        RichText::new("Baseline: auto")
+                    "Baseline: auto".to_string()
+                };
+                let baseline_color = if n_natural > 0 {
+                    C_PRIMARY
+                } else {
+                    C_ON_SURFACE_VARIANT
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(baseline_text)
                             .font(body_font())
-                            .color(C_ON_SURFACE_VARIANT),
-                    );
-                }
+                            .color(baseline_color),
+                    )
+                    .truncate(),
+                );
 
                 // Right-aligned: progress + toggle
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -544,231 +511,236 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
         .show(ctx, |ui| {
             ui.set_clip_rect(ui.max_rect());
 
-            // ── 8a. Keypoint table ────────────────────────────────────────────
-            // Header
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("V")
-                        .font(body_font())
-                        .color(C_ON_SURFACE_VARIANT)
-                        .size(11.0),
-                );
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new("KP")
-                        .font(body_font())
-                        .color(C_ON_SURFACE_VARIANT)
-                        .size(11.0),
-                );
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("X")
-                        .font(body_font())
-                        .color(C_ON_SURFACE_VARIANT)
-                        .size(11.0),
-                );
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new("Y")
-                        .font(body_font())
-                        .color(C_ON_SURFACE_VARIANT)
-                        .size(11.0),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Conf")
-                        .font(body_font())
-                        .color(C_ON_SURFACE_VARIANT)
-                        .size(11.0),
-                );
-            });
-            ui.add(egui::Separator::default().horizontal());
-
-            for (name, visible, x_str, y_str, conf_str, conf_f32) in &kp_rows {
-                let is_selected = *name == selected_kp;
-                let kp_color = canvas::kp_color(name);
-
-                // Row background highlight for selected KP
-                let row_fill = if is_selected {
-                    C_SURFACE_CONTAINER_HIGHEST
-                } else {
-                    Color32::TRANSPARENT
-                };
-                let row_frame = egui::Frame::NONE
-                    .fill(row_fill)
-                    .inner_margin(egui::Margin::symmetric(4, 2))
-                    .corner_radius(egui::CornerRadius::same(3));
-
-                let row_resp = row_frame.show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // ── 8a. Keypoint table ────────────────────────────────────────────
+                    // Header
                     ui.horizontal(|ui| {
-                        // Visibility checkbox
-                        let mut vis = *visible;
-                        if ui.checkbox(&mut vis, "").changed() {
-                            visibility_change = Some((name.clone(), vis));
-                        }
-
-                        // KP name (tone color)
-                        ui.colored_label(
-                            kp_color,
-                            RichText::new(name.as_str()).font(mono_font()).strong(),
-                        );
-
-                        // X, Y coords
                         ui.label(
-                            RichText::new(format!("{x_str},{y_str}"))
-                                .font(egui::FontId::new(10.0, egui::FontFamily::Monospace))
-                                .color(C_ON_SURFACE_VARIANT),
+                            RichText::new("V")
+                                .font(body_font())
+                                .color(C_ON_SURFACE_VARIANT)
+                                .size(11.0),
                         );
-                    });
-
-                    // Confidence bar + score
-                    ui.horizontal(|ui| {
-                        ui.add_space(18.0); // indent
-                        ui.add(
-                            egui::ProgressBar::new(*conf_f32)
-                                .desired_width(60.0)
-                                .desired_height(4.0)
-                                .fill(kp_color),
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("KP")
+                                .font(body_font())
+                                .color(C_ON_SURFACE_VARIANT)
+                                .size(11.0),
+                        );
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("X")
+                                .font(body_font())
+                                .color(C_ON_SURFACE_VARIANT)
+                                .size(11.0),
+                        );
+                        ui.add_space(18.0);
+                        ui.label(
+                            RichText::new("Y")
+                                .font(body_font())
+                                .color(C_ON_SURFACE_VARIANT)
+                                .size(11.0),
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(conf_str.as_str())
-                                .font(egui::FontId::new(10.0, egui::FontFamily::Monospace))
-                                .color(C_ON_SURFACE_VARIANT),
+                            RichText::new("Conf")
+                                .font(body_font())
+                                .color(C_ON_SURFACE_VARIANT)
+                                .size(11.0),
                         );
                     });
-                });
+                    ui.add(egui::Separator::default().horizontal());
 
-                // Row click → select keypoint
-                if row_resp.response.interact(egui::Sense::click()).clicked() {
-                    new_selected_kp = Some(name.clone());
-                }
-            }
+                    for (name, visible, x_str, y_str, conf_str, conf_f32) in &kp_rows {
+                        let is_selected = *name == selected_kp;
+                        let kp_color = canvas::kp_color(name);
 
-            ui.add_space(8.0);
-            ui.add(egui::Separator::default().horizontal());
-
-            // ── 8b. Metrics strip ─────────────────────────────────────────────
-            ui.add_space(4.0);
-            let metrics: &[(&str, &str)] = &[
-                ("CVA", &cva_str),
-                ("HTA", &hta_str),
-                ("FHD", &fhd_str),
-                ("dCVA", &dcva_str),
-                ("dHTA", &dhta_str),
-            ];
-            egui::Grid::new("hud_metrics_grid")
-                .num_columns(2)
-                .spacing([8.0, 2.0])
-                .show(ui, |ui| {
-                    for (label, val) in metrics {
-                        ui.label(
-                            RichText::new(*label)
-                                .font(egui::FontId::new(11.0, egui::FontFamily::Monospace))
-                                .color(C_ON_SURFACE_VARIANT),
-                        );
-                        let val_color = if *val == "--" {
-                            C_ON_SURFACE_VARIANT
+                        // Row background highlight for selected KP
+                        let row_fill = if is_selected {
+                            C_SURFACE_CONTAINER_HIGHEST
                         } else {
-                            C_ON_SURFACE
+                            Color32::TRANSPARENT
                         };
-                        ui.label(
-                            RichText::new(*val)
-                                .font(egui::FontId::new(11.0, egui::FontFamily::Monospace))
-                                .color(val_color),
-                        );
-                        ui.end_row();
+                        let row_frame = egui::Frame::NONE
+                            .fill(row_fill)
+                            .inner_margin(egui::Margin::symmetric(4, 2))
+                            .corner_radius(egui::CornerRadius::same(3));
+
+                        let row_resp = row_frame.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                // Visibility checkbox
+                                let mut vis = *visible;
+                                if ui.checkbox(&mut vis, "").changed() {
+                                    visibility_change = Some((name.clone(), vis));
+                                }
+
+                                // KP name (tone color)
+                                ui.colored_label(
+                                    kp_color,
+                                    RichText::new(name.as_str()).font(mono_font()).strong(),
+                                );
+
+                                // X, Y coords
+                                ui.label(
+                                    RichText::new(format!("{x_str},{y_str}"))
+                                        .font(egui::FontId::new(10.0, egui::FontFamily::Monospace))
+                                        .color(C_ON_SURFACE_VARIANT),
+                                );
+                            });
+
+                            // Confidence bar + score
+                            ui.horizontal(|ui| {
+                                ui.add_space(18.0); // indent
+                                ui.add(
+                                    egui::ProgressBar::new(*conf_f32)
+                                        .desired_width(60.0)
+                                        .desired_height(4.0)
+                                        .fill(kp_color),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(conf_str.as_str())
+                                        .font(egui::FontId::new(10.0, egui::FontFamily::Monospace))
+                                        .color(C_ON_SURFACE_VARIANT),
+                                );
+                            });
+                        });
+
+                        // Row click → select keypoint
+                        if row_resp.response.interact(egui::Sense::click()).clicked() {
+                            new_selected_kp = Some(name.clone());
+                        }
                     }
-                });
 
-            ui.add_space(8.0);
-            ui.add(egui::Separator::default().horizontal());
+                    ui.add_space(8.0);
+                    ui.add(egui::Separator::default().horizontal());
 
-            // ── 8c. Classification panel ──────────────────────────────────────
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Classification")
-                    .font(body_font())
-                    .color(C_ON_SURFACE)
-                    .strong(),
-            );
-            ui.add_space(4.0);
+                    // ── 8b. Metrics strip ─────────────────────────────────────────────
+                    ui.add_space(4.0);
+                    let metrics: &[(&str, &str)] = &[
+                        ("CVA", &cva_str),
+                        ("HTA", &hta_str),
+                        ("FHD", &fhd_str),
+                        ("dCVA", &dcva_str),
+                        ("dHTA", &dhta_str),
+                    ];
+                    egui::Grid::new("hud_metrics_grid")
+                        .num_columns(2)
+                        .spacing([8.0, 2.0])
+                        .show(ui, |ui| {
+                            for (label, val) in metrics {
+                                ui.label(
+                                    RichText::new(*label)
+                                        .font(egui::FontId::new(11.0, egui::FontFamily::Monospace))
+                                        .color(C_ON_SURFACE_VARIANT),
+                                );
+                                let val_color = if *val == "--" {
+                                    C_ON_SURFACE_VARIANT
+                                } else {
+                                    C_ON_SURFACE
+                                };
+                                ui.label(
+                                    RichText::new(*val)
+                                        .font(egui::FontId::new(11.0, egui::FontFamily::Monospace))
+                                        .color(val_color),
+                                );
+                                ui.end_row();
+                            }
+                        });
 
-            // Active classification readout
-            if cls_val.is_some()
-                && let Some((r, g, b)) = cls_val.color()
-            {
-                ui.label(
-                    RichText::new(format!("  > {}", cls_val.as_str()))
-                        .font(mono_font())
-                        .color(Color32::from_rgb(r, g, b)),
-                );
-            }
+                    ui.add_space(8.0);
+                    ui.add(egui::Separator::default().horizontal());
 
-            ui.add_space(4.0);
-
-            // Row 1: Natural / Flexion / Extension
-            let cls_buttons: &[(&str, Classification, (u8, u8, u8))] = &[
-                ("1: Natural", Classification::Natural, (51, 102, 153)),
-                ("2: Flexion", Classification::Flexion, (153, 102, 51)),
-                ("3: Ext", Classification::Extension, (102, 153, 51)),
-            ];
-            ui.horizontal_wrapped(|ui| {
-                for (label, cls, (r, g, b)) in cls_buttons {
-                    let is_active = cls_val == *cls;
-                    let fill = if is_active {
-                        Color32::from_rgb(*r, *g, *b)
-                    } else {
-                        Color32::from_rgb(r / 2, g / 2, b / 2)
-                    };
-                    let btn = egui::Button::new(
-                        RichText::new(*label)
-                            .color(Color32::WHITE)
-                            .size(11.0)
+                    // ── 8c. Classification panel ──────────────────────────────────────
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Classification")
+                            .font(body_font())
+                            .color(C_ON_SURFACE)
                             .strong(),
-                    )
-                    .fill(fill);
-                    if ui.add_sized([60.0, BTN_H], btn).clicked() {
-                        cls_action = Some(cls.clone());
+                    );
+                    ui.add_space(4.0);
+
+                    // Active classification readout
+                    if cls_val.is_some()
+                        && let Some((r, g, b)) = cls_val.color()
+                    {
+                        ui.label(
+                            RichText::new(format!("  > {}", cls_val.as_str()))
+                                .font(mono_font())
+                                .color(Color32::from_rgb(r, g, b)),
+                        );
                     }
-                }
-            });
 
-            // Row 2: Clear / Auto
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_sized([55.0, BTN_H], egui::Button::new("0: Clear"))
-                    .clicked()
-                {
-                    cls_action = Some(Classification::None);
-                }
-                let auto_btn = egui::Button::new(RichText::new("Auto").color(C_ON_SURFACE_VARIANT))
-                    .fill(C_SURFACE_CONTAINER_HIGH);
-                if ui.add_sized([55.0, BTN_H], auto_btn).clicked() {
-                    do_auto_classify = true;
-                }
-            });
+                    ui.add_space(4.0);
 
-            ui.add_space(8.0);
-            ui.add(egui::Separator::default().horizontal());
+                    // Row 1: Natural / Flexion / Extension
+                    let cls_buttons: &[(&str, Classification, (u8, u8, u8))] = &[
+                        ("1: Natural", Classification::Natural, (51, 102, 153)),
+                        ("2: Flexion", Classification::Flexion, (153, 102, 51)),
+                        ("3: Ext", Classification::Extension, (102, 153, 51)),
+                    ];
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, cls, (r, g, b)) in cls_buttons {
+                            let is_active = cls_val == *cls;
+                            let fill = if is_active {
+                                Color32::from_rgb(*r, *g, *b)
+                            } else {
+                                Color32::from_rgb(r / 2, g / 2, b / 2)
+                            };
+                            let btn = egui::Button::new(
+                                RichText::new(*label)
+                                    .color(Color32::WHITE)
+                                    .size(11.0)
+                                    .strong(),
+                            )
+                            .fill(fill);
+                            if ui.add_sized([60.0, BTN_H], btn).clicked() {
+                                cls_action = Some(cls.clone());
+                            }
+                        }
+                    });
 
-            // ── 8d. Inspector magnifier ───────────────────────────────────────
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("Inspector: {selected_kp}"))
-                    .font(body_font())
-                    .color(C_ON_SURFACE_VARIANT),
-            );
-            ui.add_space(4.0);
+                    // Row 2: Clear / Auto
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_sized([55.0, BTN_H], egui::Button::new("0: Clear"))
+                            .clicked()
+                        {
+                            cls_action = Some(Classification::None);
+                        }
+                        let auto_btn =
+                            egui::Button::new(RichText::new("Auto").color(C_ON_SURFACE_VARIANT))
+                                .fill(C_SURFACE_CONTAINER_HIGH);
+                        if ui.add_sized([55.0, BTN_H], auto_btn).clicked() {
+                            do_auto_classify = true;
+                        }
+                    });
 
-            draw_magnifier(
-                ui,
-                core.texture.as_ref(),
-                core.img_size,
-                core.annotations.get(current_idx),
-                &selected_kp,
-            );
+                    ui.add_space(8.0);
+                    ui.add(egui::Separator::default().horizontal());
+
+                    // ── 8d. Inspector magnifier ───────────────────────────────────────
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("Inspector: {selected_kp}"))
+                            .font(body_font())
+                            .color(C_ON_SURFACE_VARIANT),
+                    );
+                    ui.add_space(4.0);
+
+                    draw_magnifier(
+                        ui,
+                        core.texture.as_ref(),
+                        core.img_size,
+                        core.annotations.get(current_idx),
+                        &selected_kp,
+                    );
+                }); // end ScrollArea
         });
 
     // ── 9. Apply deferred actions ──────────────────────────────────────────────
@@ -809,7 +781,7 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
             ctx.request_repaint();
         }
         Some("reset_view") => {
-            core.canvas_state.view_initialized = false;
+            core.canvas_state.user_adjusted = false;
             ctx.request_repaint();
         }
         _ => {}
