@@ -46,7 +46,7 @@ use crate::shell::ViewOutput;
 
 const BTN_H: f32 = 28.0;
 const BIG_BTN_H: f32 = 34.0;
-const SIDEBAR_W: f32 = 210.0;
+const SIDEBAR_W: f32 = 320.0;
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
@@ -448,18 +448,34 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                 {
                     nav_action = Some("reset_view");
                 }
+            });
 
-                // Right-aligned: status message
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(msg) = core.active_status_message() {
-                        ui.label(RichText::new(msg).font(body_font()).color(C_WARN));
-                    }
-                });
+            // Status message row — dedicated full-width line so the message
+            // never overlaps buttons.  A fixed minimum height is reserved even
+            // when there is no active message, preventing layout jumps.
+            ui.add_space(1.0);
+            let status_msg = core.active_status_message().map(|s| s.to_owned());
+            let (status_text, status_color) = if let Some(ref msg) = status_msg {
+                (msg.as_str(), C_WARN)
+            } else {
+                ("", C_ON_SURFACE_VARIANT)
+            };
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(status_text)
+                            .font(body_font())
+                            .color(status_color),
+                    )
+                    .truncate(),
+                );
             });
 
             // Row 2: << Unchecked | Unchecked >> | unchecked count | shortcuts
+            // Uses horizontal_wrapped so hints flow to the next line instead of
+            // running past the window edge.
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_sized([100.0, BTN_H], egui::Button::new("<< Unchecked"))
                     .clicked()
@@ -480,7 +496,7 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
                 ui.add_space(12.0);
 
-                // Keyboard hint strip
+                // Keyboard hint strip — wraps automatically when narrow
                 let hints: &[(&str, &str)] = &[
                     ("Space", "Confirm"),
                     ("Tab", "KP"),
@@ -569,19 +585,29 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                             .inner_margin(egui::Margin::symmetric(4, 2))
                             .corner_radius(egui::CornerRadius::same(3));
 
-                        let row_resp = row_frame.show(ui, |ui| {
+                        row_frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                // Visibility checkbox
+                                // Visibility checkbox — sole toggle source; must not be
+                                // swallowed by any outer click sense.
                                 let mut vis = *visible;
                                 if ui.checkbox(&mut vis, "").changed() {
                                     visibility_change = Some((name.clone(), vis));
                                 }
 
-                                // KP name (tone color)
-                                ui.colored_label(
-                                    kp_color,
-                                    RichText::new(name.as_str()).font(mono_font()).strong(),
+                                // KP name label — clicking it selects the keypoint row
+                                // without competing with the checkbox above.
+                                let name_resp = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(name.as_str())
+                                            .font(mono_font())
+                                            .color(kp_color)
+                                            .strong(),
+                                    )
+                                    .sense(egui::Sense::click()),
                                 );
+                                if name_resp.clicked() {
+                                    new_selected_kp = Some(name.clone());
+                                }
 
                                 // X, Y coords
                                 ui.label(
@@ -608,11 +634,6 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                                 );
                             });
                         });
-
-                        // Row click → select keypoint
-                        if row_resp.response.interact(egui::Sense::click()).clicked() {
-                            new_selected_kp = Some(name.clone());
-                        }
                     }
 
                     ui.add_space(8.0);
@@ -677,11 +698,13 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
 
                     ui.add_space(4.0);
 
-                    // Row 1: Natural / Flexion / Extension
+                    // All 5 classification buttons in one horizontal row.
+                    // At SIDEBAR_W=320 they fit on a single line; horizontal_wrapped
+                    // provides a safety net if the sidebar is resized narrower.
                     let cls_buttons: &[(&str, Classification, (u8, u8, u8))] = &[
-                        ("1: Natural", Classification::Natural, (51, 102, 153)),
-                        ("2: Flexion", Classification::Flexion, (153, 102, 51)),
-                        ("3: Ext", Classification::Extension, (102, 153, 51)),
+                        ("1 Nat", Classification::Natural, (51, 102, 153)),
+                        ("2 Flex", Classification::Flexion, (153, 102, 51)),
+                        ("3 Ext", Classification::Extension, (102, 153, 51)),
                     ];
                     ui.horizontal_wrapped(|ui| {
                         for (label, cls, (r, g, b)) in cls_buttons {
@@ -698,17 +721,13 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                                     .strong(),
                             )
                             .fill(fill);
-                            if ui.add_sized([60.0, BTN_H], btn).clicked() {
+                            if ui.add_sized([56.0, BTN_H], btn).clicked() {
                                 cls_action = Some(cls.clone());
                             }
                         }
-                    });
-
-                    // Row 2: Clear / Auto
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
+                        // Clear + Auto on the same row
                         if ui
-                            .add_sized([55.0, BTN_H], egui::Button::new("0: Clear"))
+                            .add_sized([52.0, BTN_H], egui::Button::new("0 Clr"))
                             .clicked()
                         {
                             cls_action = Some(Classification::None);
@@ -716,7 +735,7 @@ pub fn show(core: &mut EditorCore, ctx: &egui::Context) -> ViewOutput {
                         let auto_btn =
                             egui::Button::new(RichText::new("Auto").color(C_ON_SURFACE_VARIANT))
                                 .fill(C_SURFACE_CONTAINER_HIGH);
-                        if ui.add_sized([55.0, BTN_H], auto_btn).clicked() {
+                        if ui.add_sized([52.0, BTN_H], auto_btn).clicked() {
                             do_auto_classify = true;
                         }
                     });

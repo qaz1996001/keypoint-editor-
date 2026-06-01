@@ -47,10 +47,13 @@ use crate::editor_core::EditorCore;
 const UI_SCALE: f32 = 1.35;
 
 /// Default editor window size [width, height] in logical pixels.
-const EDITOR_WINDOW_SIZE: [f32; 2] = [1100.0, 750.0];
+const EDITOR_WINDOW_SIZE: [f32; 2] = [1280.0, 860.0];
 
 /// Default session browser window size [width, height] in logical pixels.
-const BROWSER_WINDOW_SIZE: [f32; 2] = [800.0, 600.0];
+const BROWSER_WINDOW_SIZE: [f32; 2] = [1280.0, 860.0];
+
+/// Minimum window size enforced on both editor and browser viewports.
+const MIN_WINDOW_SIZE: [f32; 2] = [1200.0, 800.0];
 
 // ── UiMode ───────────────────────────────────────────────────────────────────
 
@@ -255,6 +258,7 @@ pub fn run_editor(session_dir: PathBuf, mode: UiMode) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(EDITOR_WINDOW_SIZE)
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_title(&title),
         ..Default::default()
     };
@@ -295,6 +299,7 @@ pub fn run_session_browser(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(BROWSER_WINDOW_SIZE)
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_title(&title),
         ..Default::default()
     };
