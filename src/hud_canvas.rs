@@ -6,12 +6,11 @@
 /// and all user interaction (drag/place/ctrl-remove/zoom/pan), then paints HUD
 /// chrome on the **same `ui`** painter after the base call returns:
 ///   - corner brackets (matched from `.hud-corner` CSS)
-///   - animated scanline (`.scanline` / `@keyframes scanline`)
 ///   - radial vignette (`.vignette`)
 ///   - rotating dashed reticle on the active keypoint (`@keyframes spin-slow`)
 ///   - floating confidence labels (`.kp-flabel`)
 ///   - keypoint glow halos (`.glow-secondary` / `.glow-primary`)
-///   - blinking REC/LIVE badge (`@keyframes recblink`)
+///   - confirm-flash pulse ring (`@keyframes flash`)
 ///
 /// `draw_magnifier` renders a 3× zoomed inspector using `egui::Mesh::with_texture`
 /// + `add_rect_with_uv` (UV sub-rect approach) with a HUD crosshair overlay.
@@ -103,8 +102,8 @@ pub struct HudViewportParams<'a> {
 /// Draw the HUD viewport.
 ///
 /// Delegates base rendering and **all** interaction to `canvas::draw_canvas`,
-/// then overlays HUD chrome (corner brackets, scanline, vignette, reticle, glow
-/// halos, confidence labels, REC badge) via the same `ui` painter.
+/// then overlays HUD chrome (corner brackets, vignette, reticle, glow
+/// halos, confidence labels, confirm-flash pulse) via the same `ui` painter.
 ///
 /// The returned [`CanvasAction`] is identical to the one from `draw_canvas`;
 /// callers treat it the same way regardless of HUD vs Classic mode.

@@ -43,3 +43,11 @@ preservation on-screen, animation rendering fidelity, CJK rendering (女04號), 
 `--ui hud` child-process launch from the HUD browser, vignette/grid visual parity.
 
 **Final gate: ACCEPT** — feature complete at code level; 147 tests pass; release builds.
+
+### Round 2 — user-tested fixes (`bf84f50`)
+
+review-agent **ACCEPT**. All 5 fixes SATISFIED, no regressions, 147 tests pass, clippy 15 (no new):
+1/2 scanline + LIVE badge fully removed; 3 KP table eye/ear/c7 + sidebar ScrollArea; 4 nav chips removed +
+baseline `.truncate()` + right_to_left group → no overlap; 5 `user_adjusted` auto-fit (set on scroll/pan,
+not keypoint-drag; Home resets in both UIs; no Classic repaint regression). Stale doc comments cleaned post-review.
+Manual GUI confirmation still recommended (centering on panel-settle, truncation on narrow window, scroll reachability).

@@ -36,3 +36,15 @@ Wave 1 integrated at: cores + theme + anim. Build green, 124 tests pass.
 ## Log
 
 - (setup) claudedocs created; plan copied to `hud-ui-plan.md`.
+
+## Round 2 — user-tested UI fixes (✅ done, `bf84f50` + doc cleanup)
+
+User tested HUD and reported 5 issues; all fixed in one rust-expert pass, review-agent ACCEPT:
+1. ✅ Removed the scanline sweep.
+2. ✅ Removed the "LIVE" badge.
+3. ✅ Classification buttons visible — KP table is eye/ear/c7 only (already was) + sidebar wrapped in `ScrollArea`.
+4. ✅ Top bar declutter — removed 4 decorative nav chips; baseline label `.truncate()`; no overlap.
+5. ✅ Auto-center on open — `CanvasState.user_adjusted`: `draw_canvas` fits every frame until the user
+   zooms/pans (not on keypoint drag); Home/reset re-centers. Fixes Classic too. No manual Reset needed.
+
+147 tests pass; clippy 15 (no new). Pending: user visual confirmation in the running app.
