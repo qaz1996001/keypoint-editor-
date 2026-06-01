@@ -353,9 +353,11 @@ impl EditorCore {
     /// without changes.
     ///
     /// Classification rules (delta_cva = current CVA − baseline CVA):
-    /// - `delta_cva < -AUTO_CLASSIFY_THRESHOLD` → Flexion (head forward, CVA decreased)
-    /// - `delta_cva > +AUTO_CLASSIFY_THRESHOLD` → Extension (head back, CVA increased)
-    /// - `|delta_cva| <= AUTO_CLASSIFY_THRESHOLD` → Natural
+    ///
+    /// Facing direction is auto-detected from ear_x vs c7_x majority:
+    /// - **Right-facing** (ear_x > c7_x): `delta_cva < -5` → Flexion, `> +5` → Extension
+    /// - **Left-facing** (ear_x < c7_x): `delta_cva > +5` → Flexion, `< -5` → Extension
+    /// - `|delta_cva| <= 5` → Natural
     /// - `delta_cva == None` → Classification::None
     pub fn auto_classify(&mut self) {
         if self.baseline_cva.is_none() {
@@ -366,6 +368,10 @@ impl EditorCore {
             return;
         }
 
+        // Detect facing direction from majority of frames' ear_x vs c7_x
+        let facing_right = self.detect_facing_right();
+        let facing_str = if facing_right { "right" } else { "left" };
+
         let mut classified = 0;
         for ann in &mut self.annotations {
             if ann.classification == Classification::Natural {
@@ -375,16 +381,27 @@ impl EditorCore {
                 None => {
                     ann.classification = Classification::None;
                 }
-                Some(d) if d < -AUTO_CLASSIFY_THRESHOLD => {
-                    ann.classification = Classification::Flexion;
-                    classified += 1;
-                }
-                Some(d) if d > AUTO_CLASSIFY_THRESHOLD => {
-                    ann.classification = Classification::Extension;
-                    classified += 1;
-                }
-                _ => {
-                    ann.classification = Classification::Natural;
+                Some(d) => {
+                    // Right-facing: negative delta = flexion (head forward, CVA decreased)
+                    // Left-facing: positive delta = flexion (sign is inverted)
+                    let is_flexion = if facing_right {
+                        d < -AUTO_CLASSIFY_THRESHOLD
+                    } else {
+                        d > AUTO_CLASSIFY_THRESHOLD
+                    };
+                    let is_extension = if facing_right {
+                        d > AUTO_CLASSIFY_THRESHOLD
+                    } else {
+                        d < -AUTO_CLASSIFY_THRESHOLD
+                    };
+
+                    if is_flexion {
+                        ann.classification = Classification::Flexion;
+                    } else if is_extension {
+                        ann.classification = Classification::Extension;
+                    } else {
+                        ann.classification = Classification::Natural;
+                    }
                     classified += 1;
                 }
             }
@@ -393,9 +410,32 @@ impl EditorCore {
         self.update_baseline();
         self.dirty = true;
         self.status_message = Some((
-            format!("Auto-classified {classified} frames (threshold: 5 deg)"),
+            format!(
+                "Auto-classified {classified} frames (threshold: 5 deg, facing: {facing_str})"
+            ),
             Instant::now(),
         ));
+    }
+
+    /// Detect facing direction from the majority of frames.
+    /// Returns `true` if facing right (ear_x > c7_x for most frames).
+    fn detect_facing_right(&self) -> bool {
+        let mut right_count = 0i32;
+        let mut left_count = 0i32;
+        for ann in &self.annotations {
+            if ann.ear.visible
+                && ann.c7.visible
+                && let Some(ear_x) = ann.ear.x
+                && let Some(c7_x) = ann.c7.x
+            {
+                if ear_x > c7_x {
+                    right_count += 1;
+                } else {
+                    left_count += 1;
+                }
+            }
+        }
+        right_count >= left_count
     }
 
     // ── Accessor helpers (used by the HUD info bar / controls) ────────────────

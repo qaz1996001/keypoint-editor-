@@ -205,6 +205,25 @@ impl EditorApp {
             }
         }
     }
+    fn detect_facing_right(&self) -> bool {
+        let mut right_count = 0i32;
+        let mut left_count = 0i32;
+        for ann in &self.annotations {
+            if ann.ear.visible
+                && ann.c7.visible
+                && let Some(ear_x) = ann.ear.x
+                && let Some(c7_x) = ann.c7.x
+            {
+                if ear_x > c7_x {
+                    right_count += 1;
+                } else {
+                    left_count += 1;
+                }
+            }
+        }
+        right_count >= left_count
+    }
+
     fn update_baseline(&mut self) {
         let (b_cva, b_hta) = data::compute_baseline(&self.annotations);
         self.baseline_cva = b_cva;
@@ -256,6 +275,10 @@ impl EditorApp {
             return;
         }
 
+        // Detect facing direction from majority of frames' ear_x vs c7_x
+        let facing_right = self.detect_facing_right();
+        let facing_str = if facing_right { "right" } else { "left" };
+
         let mut classified = 0;
         for ann in &mut self.annotations {
             if ann.classification == Classification::Natural {
@@ -263,19 +286,27 @@ impl EditorApp {
             }
             match ann.delta_cva {
                 None => { ann.classification = Classification::None; }
-                // delta_cva = current - baseline
-                // negative = CVA decreased = head forward = flexion
-                // positive = CVA increased = head backward = extension
-                Some(d) if d < -AUTO_CLASSIFY_THRESHOLD => {
-                    ann.classification = Classification::Flexion;
-                    classified += 1;
-                }
-                Some(d) if d > AUTO_CLASSIFY_THRESHOLD => {
-                    ann.classification = Classification::Extension;
-                    classified += 1;
-                }
-                _ => {
-                    ann.classification = Classification::Natural;
+                Some(d) => {
+                    // Right-facing: negative delta = flexion (head forward)
+                    // Left-facing: positive delta = flexion (sign inverted)
+                    let is_flexion = if facing_right {
+                        d < -AUTO_CLASSIFY_THRESHOLD
+                    } else {
+                        d > AUTO_CLASSIFY_THRESHOLD
+                    };
+                    let is_extension = if facing_right {
+                        d > AUTO_CLASSIFY_THRESHOLD
+                    } else {
+                        d < -AUTO_CLASSIFY_THRESHOLD
+                    };
+
+                    if is_flexion {
+                        ann.classification = Classification::Flexion;
+                    } else if is_extension {
+                        ann.classification = Classification::Extension;
+                    } else {
+                        ann.classification = Classification::Natural;
+                    }
                     classified += 1;
                 }
             }
@@ -284,7 +315,7 @@ impl EditorApp {
         self.update_baseline();
         self.dirty = true;
         self.status_message = Some((
-            format!("Auto-classified {classified} frames (threshold: 5 deg)"),
+            format!("Auto-classified {classified} frames (threshold: 5 deg, facing: {facing_str})"),
             std::time::Instant::now(),
         ));
     }
