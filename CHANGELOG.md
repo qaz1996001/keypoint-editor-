@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0] - 2026-06-01
+
+HUD UI — a second "tactical HUD" interface alongside the original, switchable live.
+
+### Added
+- **HUD UI for the editor and the session browser** (ported from the `ref/` design): top bar, image viewport with keypoint overlay + glow + a rotating reticle on the active keypoint + HUD corner brackets + an inspector magnifier (zoomed sub-region via a UV-mapped mesh), right sidebar (keypoint table, CVA/HTA/FHD/ΔCVA/ΔHTA metrics, classification panel), and control bar. Dark "tactical" theme with bundled Inter + JetBrains Mono fonts (`assets/fonts/`), CJK fallback preserved so Chinese session names still render.
+- **Live Classic↔HUD toggle**: an in-app button switches the UI at runtime with no state loss — current frame, edits, dirty flag, zoom/pan, selected keypoint, and undo stack are all preserved. Continuous repaint is scoped to the HUD view only (Classic stays on-demand, protecting the frame-rate fix). A `--ui classic|hud` CLI flag picks the startup skin; the browser forwards it to the editor it launches.
+- **Confirm-flash pulse** animation on the HUD viewport.
+- New tests for the extracted cores (behavior preservation) and HUD animation math (44 → 147 total).
+
+### Changed
+- **Architecture refactor**: editor/browser split into shared state+logic cores (`EditorCore`/`BrowserCore`) plus two render views, so Classic and HUD draw from the same state. New modules: `editor_core`, `browser_core`, `shell`, `ui_classic`, `ui_hud`, `hud_editor`, `hud_browser`, `hud_theme`, `hud_anim`, `hud_canvas`. The original `app.rs`/`session_browser.rs` are retained on disk as reference (no longer compiled).
+- **Minimum window size** is now 1200×800 (default 1280×860).
+
+### Fixed
+- Image now auto-centers on open (auto-fits until the user zooms/pans; no manual Reset needed) — fixes Classic too.
+- KP visibility checkbox toggles reliably (row-selection moved to the keypoint-name label so it no longer swallows checkbox clicks).
+- Classic control-bar button rows wrap so Reset/Auto are never clipped in a narrow column.
+- HUD polish from testing: removed the scanline sweep and "LIVE" badge; keypoint table limited to eye/ear/c7 with a scrollable sidebar so the classification buttons are always reachable; classification buttons on a single row (wider sidebar); decluttered top bar (no text overlap); wrapped the keyboard-hint line; status messages moved to a dedicated line so they no longer overlap other widgets.
+
 ## [0.3.0] - 2026-06-01
 
 Async export — the UI no longer freezes during dataset export.
