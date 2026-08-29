@@ -18,4 +18,5 @@ Thumbs.db
 # Merge / backup leftovers
 *.orig
 *.bak
+**/*.rs.bk
 
