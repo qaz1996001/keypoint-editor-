@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.1] - 2026-08-29
+
+Performance pass. No behavior, CLI, or output changes.
+
+### Added
+- 2 count-cache tests for `EditorCore` (147 → 149 total).
+
+### Changed
+- **O(1) progress counts**: `EditorCore` caches the checked / natural-frame counts instead of rescanning the whole frame list on every repaint. The cache is recomputed at each status- and classification-mutation point, including the canvas and visibility-checkbox paths in both the Classic and HUD views, so the accessors are now O(1).
+- **Coalesced per-frame input**: `ui_classic` and `hud_editor` take a single `ctx.input()` lock per frame instead of ~13 separate acquisitions.
+- **Per-session export dimension cache**: `export` reads each image's dimensions once per session (N reads → S). The cache is populated single-threaded and read immutably inside the rayon region, so export output stays byte-identical.
+
 ## [0.4.0] - 2026-06-01
 
 HUD UI — a second "tactical HUD" interface alongside the original, switchable live.

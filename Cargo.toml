@@ -1,6 +1,6 @@
 [package]
 name = "keypoint-editor"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "Neck posture 3-keypoint annotation editor for AIAA pipeline"
 license = "MIT"
