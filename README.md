@@ -59,3 +59,11 @@ keypoint-editor inference_results/yolo26_v3 --recursive --ui hud
 ```bash
 cargo test    # 149 tests
 ```
+
+## License
+
+Code is licensed under the [MIT License](LICENSE).
+
+The fonts bundled in `assets/fonts/` are **not** covered by that license: Inter and
+JetBrains Mono are both distributed under the SIL Open Font License, whose full text ships
+alongside them (`Inter-OFL.txt`, `JetBrainsMono-OFL.txt`).
