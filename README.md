@@ -10,6 +10,7 @@ Neck posture 3-keypoint annotation editor for the AIAA pipeline. Rust rewrite of
 - **Session Browser**: filter, sort, double-click to open, progress tracking
 - **Export**: YOLO Pose dataset (80/20 split, data.yaml, manifest.json)
 - **Hybrid CSV**: supports both legacy CVA_HTA_report.csv and hybrid_report.csv (ViTPose)
+- **Two UI skins**: Classic and a tactical HUD, switchable live via the in-app toggle or at launch with `--ui classic|hud`
 - **Single exe**: ~3-5MB release binary, no runtime dependencies
 
 ## Build
@@ -34,6 +35,9 @@ keypoint-editor inference_results/yolo26_v3 --recursive
 
 # Single session
 keypoint-editor "inference_results/yolo26_v3/女04號/側機/坐"
+
+# Launch straight into the HUD skin
+keypoint-editor inference_results/yolo26_v3 --recursive --ui hud
 ```
 
 ## Keyboard Shortcuts
@@ -53,5 +57,5 @@ keypoint-editor "inference_results/yolo26_v3/女04號/側機/坐"
 ## Tests
 
 ```bash
-cargo test    # 41 tests
+cargo test    # 149 tests
 ```
